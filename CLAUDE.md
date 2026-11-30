@@ -149,6 +149,13 @@ PORT=               # Порт сервера
 - `pdfTitle.png` / `pdfEnd.png` — шапка/подвал для генерируемых PDF
 - Технические работы в клиентском приложении: `MobileAppSettings.maintenanceEnabled` / `maintenanceMessage`; CRM суперадмин → «Версия приложения» (`/setMaintenanceSettings`); приложение читает открытый `GET /getMaintenanceStatusMobile` при запуске, возврате в приложение и каждые 5 мин (пока модалка открыта — каждую минуту), модалка `src/components/MaintenanceModal.tsx` не закрывается вручную.
 
+## Коды входа (OTP)
+
+- Клиенты (регистрация `/sendMail`, восстановление пароля, вход `/sendLoginOtp`) и партнёры: код **не** уходит клиенту автоматически — `telegram/sendOtpCode.js#sendTelegramOtp` шлёт его в Telegram-группу операторов (код, номер ссылкой `wa.me`, назначение, время), оператор вручную пересылает его клиенту в WhatsApp. Edna для них отключена.
+- Курьеры (`courierAggregatorSendCode`) по-прежнему получают код через edna (`utils/edna.js#sendWhatsAppOtp`).
+- Env: `TELEGRAM_BOT_TOKEN_SUPPORT` + `TELEGRAM_OTP_CHAT_ID` (id группы; в группе только операторы). Не заданы — отправка кода падает с 500 «Не удалось отправить код».
+- Тесты: `npm run test:partner` (`utils/__tests__/sendOtpCode.test.js`).
+
 ## Сессии клиентского приложения (`utils/clientSessions.js`, `utils/checkAuth.js`)
 
 - Вход/регистрация (`clientRegister`, `clientLogin`, вход по OTP) → `issueClientSession`: access (`SecretKey`) и refresh (`SecretKeyRefresh`) по 30 дней, у каждого токена свой `jti`. Сессия на устройство в `Client.refreshSessions` (только SHA-256 хэш, до 10 устройств — вытесняется давно не использованная), `refreshSessionsVersion` — оптимистичная блокировка.
@@ -183,7 +190,7 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - Журнал: `PartnerTransaction` (`referral_bonus` +ставка / `order_bonus` +бутыли × ставки / `withdrawal` −сумма, статусы `completed`/`pending`/`paid`/`rejected`). Бонус за клиента — не более одного раза (уникальный индекс).
 - Вывод как у курьеров: `POST /requestPartnerWithdrawal {amount, requestId}` — требует реквизиты (`/updatePartnerCardData {accountNumber, IIN, fullName}`), сумма **сразу списывается** с баланса (у партнёров нет страницы в CRM для ручного списания), заявка `pending`, сообщение в Telegram (`telegram/sendPartnerWithdraw.js`, env `TELEGRAM_BOT_TOKEN_SUPPORT` + `TELEGRAM_PARTNER_WITHDRAW_CHAT_ID` или `TELEGRAM_WITHDRAW_CHAT_ID`). Повтор с тем же `requestId` не списывает второй раз. Минимум 5000 ₸ (`PARTNER_MIN_WITHDRAWAL`); комиссия 2,5%, не меньше 200 ₸, округление вверх (`withdrawalFee`) — списывается вся сумма, к переводу `payoutAmount = сумма − fee`. Заявки обрабатываются в CRM (страница «Партнёры»): «выплачено» / «отклонено» (возврат всей суммы).
 - Данные для приложения: `/getPartnerDataMobile` (профиль, баланс, реквизиты), `/getPartnerClients`, `/getPartnerTransactions` — все за `checkAuthPartner`, партнёр только из токена.
-- Вход/регистрация как у клиента, код в WhatsApp: `/sendPartnerRegisterOtp` → `/partnerCodeConfirm` → `/partnerRegister`; вход `/sendPartnerLoginOtp` → `/partnerLoginOtp`.
+- Вход/регистрация как у клиента, код — в Telegram-группу операторов (см. «Коды входа (OTP)»): `/sendPartnerRegisterOtp` → `/partnerCodeConfirm` → `/partnerRegister`; вход `/sendPartnerLoginOtp` → `/partnerLoginOtp`.
 - Токен партнёра подписан ключом, производным от `SecretKey` (`utils/partnerToken.js`) — не проходит `checkAuth`/`checkAuthAggregator`, и наоборот.
 - OTP: `utils/phoneOtpStore.js` — TTL 5 мин, cooldown 60 с (отдельно для входа и регистрации), 5 попыток на код и не более 10 неверных вводов на телефон в час; в памяти процесса.
 - Ритм заказов клиентов партнёров (`utils/partnerClientActivity.js`): интервал = среднее двух промежутков между последними тремя доставленными заказами (`Order.date.d`), с округлением вверх. Клиент «перестал заказывать», если с последнего заказа прошло больше интервала и нет заказа в работе. Cron `utils/partnerLapseCheck.js` (11:00 Asia/Almaty) шлёт партнёру push один раз на перерыв (`Client.partnerLapseNotifiedDay`). Тот же расчёт отдаётся в `/getPartnerClients` (`lastOrderDay`, `intervalDays`, `isLapsed`). Индекс `Order { client: 1, "date.d": -1 }`.

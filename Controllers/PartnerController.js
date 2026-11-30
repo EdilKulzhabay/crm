@@ -1,5 +1,5 @@
 import Partner, { partnerRates, partnerVerificationStatus } from "../Models/Partner.js";
-import { sendWhatsAppOtp } from "../utils/edna.js";
+import { sendTelegramOtp } from "../telegram/sendOtpCode.js";
 import { createPhoneOtpStore, OTP_VERIFY_RESULT } from "../utils/phoneOtpStore.js";
 import { signPartnerToken } from "../utils/partnerToken.js";
 import { generateUniquePartnerReferralCode } from "../utils/referralCode.js";
@@ -9,7 +9,7 @@ import { maskPhoneForLog, normalizePhoneForWhatsApp } from "../whatsApp/normaliz
  * Авторизация приложения партнёра. Сценарий повторяет клиентское приложение:
  *   регистрация: sendPartnerRegisterOtp → partnerCodeConfirm → partnerRegister
  *   вход:        sendPartnerLoginOtp → partnerLoginOtp
- * Код приходит в WhatsApp (edna), пароля нет. Формат ответов совместим с клиентским
+ * Код уходит в Telegram-группу операторов (telegram/sendOtpCode.js), оператор пересылает его в WhatsApp, пароля нет. Формат ответов совместим с клиентским
  * ({ success, message } / { success, accessToken, partnerData }).
  */
 
@@ -103,7 +103,7 @@ const defaultPartnerRepository = {
 export function createPartnerController({
     partners = defaultPartnerRepository,
     otpStore = createPhoneOtpStore(),
-    sendOtp = sendWhatsAppOtp,
+    sendOtp = sendTelegramOtp,
     generateReferralCode = generateUniquePartnerReferralCode,
     signToken = signPartnerToken,
     otpFreePhones = parseOtpFreePhones(),
@@ -120,7 +120,7 @@ export function createPartnerController({
         const code = otpStore.issue(purpose, phone);
         let delivered = false;
         try {
-            const result = await sendOtp(rawPhone, code);
+            const result = await sendOtp(rawPhone, code, purpose);
             delivered = result?.ok === true;
             if (!delivered) {
                 logger.error(

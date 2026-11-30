@@ -17,7 +17,7 @@ import {
     maskPhoneForLog,
     normalizePhoneForWhatsApp,
 } from "../whatsApp/sendRegistrationOtp.js";
-import { sendWhatsAppOtp } from "../utils/edna.js";
+import { sendTelegramOtp } from "../telegram/sendOtpCode.js";
 import { findClientByAnyPhone } from "../utils/clientPhones.js";
 import { isValidAuthPhone } from "../whatsApp/normalizePhone.js";
 import Partner, { partnerRates } from "../Models/Partner.js";
@@ -217,7 +217,7 @@ export const sendMail = async (req, res) => {
         lastSentTime[phoneNorm] = now;
 
         console.log(`[Reg OTP] sendMail: отправка кода в WhatsApp, phone=${pm}`);
-        const { ok, error: sendError } = await sendWhatsAppOtp(phone, confirmCode);
+        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-register");
 
         if (!ok) {
             sendingInProgress.delete(phoneNorm);
@@ -255,7 +255,7 @@ export const sendMail = async (req, res) => {
     }
 };
 
-/** Восстановление пароля по телефону — код доставляется через WhatsApp (edna) вместо почты. */
+/** Восстановление пароля по телефону — код уходит в Telegram-группу операторов, они пересылают его в WhatsApp. */
 async function sendForgotPasswordCodeByPhone(req, res, phone) {
     const phoneNorm = normalizePhoneForWhatsApp(phone);
     const pm = maskPhoneForLog(phoneNorm || phone);
@@ -301,7 +301,7 @@ async function sendForgotPasswordCodeByPhone(req, res, phone) {
         codes[phoneNorm] = confirmCode;
         lastSentTime[phoneNorm] = now;
 
-        const { ok, error: sendError } = await sendWhatsAppOtp(phone, confirmCode);
+        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-password-reset");
         sendingInProgress.delete(phoneNorm);
 
         if (!ok) {
@@ -1047,7 +1047,7 @@ export const sendLoginOtp = async (req, res) => {
         codes[phoneNorm] = confirmCode;
         lastSentTime[phoneNorm] = now;
 
-        const { ok, error: sendError } = await sendWhatsAppOtp(phone, confirmCode);
+        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-login");
         sendingInProgress.delete(phoneNorm);
 
         if (!ok) {
