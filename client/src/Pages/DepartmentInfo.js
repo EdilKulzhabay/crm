@@ -82,6 +82,7 @@ export default function DepartmentInfo() {
 
     return <Container role={userData?.role}>
         <Div>Сводные данные цеха</Div>
+        <Div><LinkButton href="/bottleReport">Отчёт по бутылям (с аквамаркетами)</LinkButton></Div>
         <Div />
         <Div>Фильтры:</Div>
         <>
@@ -118,12 +119,14 @@ export default function DepartmentInfo() {
             </Li>
         </>
         <Div />
-        <Li>Отпущено 12(1): <Info>{stats?.totalB121}</Info></Li>
-        <Li>Отпущено 19(1): <Info>{stats?.totalB191}</Info></Li>
-        <Li>Отпущено 19(7): <Info>{stats?.totalB197}</Info></Li>
-        <Li>Принято 12(1): <Info>{stats?.totalB1212}</Info></Li>
-        <Li>Принято 19(1): <Info>{stats?.totalB1912}</Info></Li>
-        <Li>Принято 19(7): <Info>{stats?.totalB1972}</Info></Li>
+        <Li>Отпущено 12,5: <Info>{stats?.totalGivenB12}</Info></Li>
+        <Li>Отпущено 18,9: <Info>{stats?.totalGivenB19}</Info></Li>
+        <Li>Принято 12,5: <Info>{stats?.totalReceivedB12}</Info></Li>
+        <Li>Принято 18,9: <Info>{stats?.totalReceivedB19}</Info></Li>
+        <Li>Брак 12,5: <Info>{stats?.totalDefectB12 || 0}</Info></Li>
+        <Li>Брак 18,9: <Info>{stats?.totalDefectB19 || 0}</Info></Li>
+        <Li>Корректировки 12,5: <Info>{stats?.totalAdjustmentB12 || 0}</Info></Li>
+        <Li>Корректировки 18,9: <Info>{stats?.totalAdjustmentB19 || 0}</Info></Li>
         <Div />
         <Div>Список Франчайзи:</Div>
         <Div />
@@ -132,9 +135,9 @@ export default function DepartmentInfo() {
                 <Div>
                     {item?.fullName} <LinkButton href={`/departmentInfoFranchisee/${item?._id}`}>Просмотр</LinkButton>
                 </Div>
-                {item?.b121kol !== 9999 && <Li><div className="w-[120px]">Кол 12,5:</div> <Info>{item?.b121kol} шт.</Info></Li>}
-                <Li><div className="w-[120px]">Кол 18,9 (1):</div> <Info>{item?.b191kol} шт.</Info></Li>
-                <Li><div className="w-[120px]">Кол 18,9 (7):</div> <Info>{item?.b197kol} шт.</Info></Li>
+                <Li><div className="w-[120px]">Кол 12,5:</div> <Info>{item?.b12kol} шт.</Info></Li>
+                <Li><div className="w-[120px]">Кол 18,9:</div> <Info>{item?.b19kol} шт.</Info></Li>
+                <Li><div className="w-[120px]">Брак всего:</div> 12,5 <Info>{item?.defective?.b12 || 0}</Info> 18,9 <Info>{item?.defective?.b19 || 0}</Info></Li>
             </div>
         })}
         <Div />

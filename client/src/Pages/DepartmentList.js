@@ -42,6 +42,7 @@ export default function DepartmentList() {
             <LinkButton color="green" href="/addDepartment">Создать сотрудника</LinkButton>
             {/* <LinkButton href="/departmentHistory">История</LinkButton> */}
             <LinkButton href="/departmentInfo">Инфо</LinkButton>
+            <LinkButton href="/bottleReport">Отчёт по бутылям</LinkButton>
         </Div>
 
         <Div />

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import BottleHistoryItem from "../Components/BottleHistoryItem";
 import Container from "../Components/Container";
 import Div from "../Components/Div";
 import DataInput from "../Components/DataInput";
@@ -9,7 +10,6 @@ import Li from "../Components/Li";
 import { useParams } from "react-router-dom";
 import Info from "../Components/Info";
 import MySnackBar from "../Components/MySnackBar";
-import moment from "moment-timezone";
 
 const getCurrentDate = () => {
     const today = new Date();
@@ -114,30 +114,18 @@ export default function DepartmentInfoFranchisee() {
         </>
         <Div />
         <Div>Франчайзи {info?.fullName}:</Div>
-        <Li>Отпущено 12(1): <Info>{info?.totalB121}</Info></Li>
-        <Li>Отпущено 19(1): <Info>{info?.totalB191}</Info></Li>
-        <Li>Отпущено 19(7): <Info>{info?.totalB197}</Info></Li>
-        <Li>Принято 12(1): <Info>{info?.totalB1212}</Info></Li>
-        <Li>Принято 19(1): <Info>{info?.totalB1912}</Info></Li>
-        <Li>Принято 19(7): <Info>{info?.totalB1972}</Info></Li>
+        <Li>Отпущено 12,5: <Info>{info?.totalGivenB12}</Info></Li>
+        <Li>Отпущено 18,9: <Info>{info?.totalGivenB19}</Info></Li>
+        <Li>Принято 12,5: <Info>{info?.totalReceivedB12}</Info></Li>
+        <Li>Принято 18,9: <Info>{info?.totalReceivedB19}</Info></Li>
+        <Li>Брак 12,5: <Info>{info?.totalDefectB12 || 0}</Info></Li>
+        <Li>Брак 18,9: <Info>{info?.totalDefectB19 || 0}</Info></Li>
+        <Li>Корректировки 12,5: <Info>{info?.totalAdjustmentB12 || 0}</Info></Li>
+        <Li>Корректировки 18,9: <Info>{info?.totalAdjustmentB19 || 0}</Info></Li>
         <Div />
 
         {history && history.length > 0 && history.map((item) => {
-            return <div key={item?._id}>
-                <Div>
-                    {item?.type ? <span className="bg-red">Принято</span> : <span className="bg-green-400">Отпущено</span>}: {item?.department?.fullName}
-                    <MyButton click={() => {deleteDepartmentHistory(item?._id)}}>Удалить</MyButton>
-                </Div>
-                <Li>
-                    Франчайзи: {item?.franchisee?.fullName} 
-                    {item?.data?.b121kol !== 0 && <span>12,5: <Info>{item?.data?.b121kol}</Info></span>}
-                    {item?.data?.b191kol !== 0 && <span>18,9(1): <Info>{item?.data?.b191kol}</Info></span>}
-                    {item?.data?.b197kol !== 0 && <span>18,9(7): <Info>{item?.data?.b197kol}</Info></span>}
-                </Li>
-                <Li>
-                    Дата и время: {moment(item.createdAt).tz('Asia/Almaty').format('YYYY-MM-DD HH:mm')}
-                </Li>
-            </div>
+            return <BottleHistoryItem key={item?._id} item={item} onDelete={deleteDepartmentHistory} />
         })}
         <MySnackBar
             open={open}

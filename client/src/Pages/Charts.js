@@ -165,8 +165,8 @@ export default function Charts() {
                     totalAddtitionalB19Bottles: data.stats.totalAddtitionalB19Bottles,
                     totalRegularB12Bottles: data.stats.totalRegularB12Bottles,
                     totalRegularB19Bottles: data.stats.totalRegularB19Bottles,
-                    tookAwayB12: data.bottles.totalTookAwayB121,
-                    tookAwayB19: data.bottles.totalTookAwayB191 + data.bottles.totalTookAwayB197
+                    tookAwayB12: data.bottles.totalTookAwayB12,
+                    tookAwayB19: data.bottles.totalTookAwayB19
                 })
             }
         }).catch((e) => {

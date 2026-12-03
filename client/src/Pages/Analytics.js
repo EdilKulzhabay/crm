@@ -191,18 +191,18 @@ export default function Analytics() {
                         </>
                     }
                     
-                    {stats.departmentHistoryStats && stats.departmentHistoryStats.totalTookAwayB121 > 0 && (
+                    {stats.departmentHistoryStats && (stats.departmentHistoryStats.totalTookAwayB12 > 0 || stats.departmentHistoryStats.totalTookAwayB19 > 0) && (
                         <>
                             <Div>
                                 Отпущено бутылей:
                             </Div>
                             <Div>
                                 <div className="w-[100px]">Кол12</div>
-                                <div className="ml-4">{stats.departmentHistoryStats.totalTookAwayB121}</div>
+                                <div className="ml-4">{stats.departmentHistoryStats.totalTookAwayB12}</div>
                             </Div>
                             <Div>
                                 <div className="w-[100px]">Кол19</div>
-                                <div className="ml-4">{stats.departmentHistoryStats.totalTookAwayB191 + stats.departmentHistoryStats.totalTookAwayB197}</div>
+                                <div className="ml-4">{stats.departmentHistoryStats.totalTookAwayB19}</div>
                             </Div>
                             <Div />
                         </>

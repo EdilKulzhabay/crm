@@ -101,24 +101,24 @@ export default function SuperAdmin() {
                         <Info>{formatCurrency(info?.totalSum)}</Info>
                     </div>
                 </Li>
-                {userData?.b121kol !== 9999 && 
-                    <Li>
-                        <div className="">
-                            Количество 12,5 л:
-                            <Info>{userData?.b121kol}</Info>
-                        </div>
-                    </Li>
-                }
                 <Li>
                     <div className="">
-                        Количество 18,9 л. (1):
-                        <Info>{userData?.b191kol}</Info>
+                        Количество 12,5 л:
+                        <Info>{userData?.b12kol}</Info>
                     </div>
                 </Li>
                 <Li>
                     <div className="">
-                        Количество 18,9 л. (7):
-                        <Info>{userData?.b197kol}</Info>
+                        Количество 18,9 л:
+                        <Info>{userData?.b19kol}</Info>
+                    </div>
+                </Li>
+                <Li>
+                    <div className="">
+                        Брак всего: 12,5 л
+                        <Info>{userData?.defective?.b12 ?? 0}</Info>
+                        18,9 л
+                        <Info>{userData?.defective?.b19 ?? 0}</Info>
                     </div>
                 </Li>
                 

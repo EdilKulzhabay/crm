@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import BottleHistoryItem from "../Components/BottleHistoryItem";
 import ChooseFranchiseeModal from "../Components/ChooseFranchiseeModal";
 import Container from "../Components/Container";
 import DataInput from "../Components/DataInput";
@@ -9,8 +10,6 @@ import useScrollPosition from "../customHooks/useScrollPosition";
 import MyButton from "../Components/MyButton";
 import MySnackBar from "../Components/MySnackBar";
 import api from "../api";
-import Info from "../Components/Info";
-import moment from "moment-timezone";
 
 const getCurrentDate = () => {
     const today = new Date();
@@ -18,6 +17,14 @@ const getCurrentDate = () => {
     const month = String(today.getMonth() + 1).padStart(2, '0');
     const day = String(today.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+};
+
+const HISTORY_STATUS_LABELS = {
+    all: "Все",
+    receiving: "Принимал",
+    giving: "Отдавал",
+    defect: "Брак",
+    adjustment: "Корректировки",
 };
 
 export default function DepartmentHistory() {
@@ -149,14 +156,17 @@ export default function DepartmentHistory() {
 
             <Div />
             <Div>
-                Статус истории: <span className="text-yellow-300">{historyStatus === "all" ? "Все" : historyStatus === "receiving" ? "Принимал" : "Отдавал"}</span>
+                Статус истории: <span className="text-yellow-300">{HISTORY_STATUS_LABELS[historyStatus]}</span>
             </Div>
             <Div>
                 <div className="flex items-center gap-x-2">
                     <div className="text-green-400">[</div>
-                    <button onClick={() => {setHistoryStatus("all")}} className="text-green-400 hover:text-blue-600">Все</button> /
-                    <button onClick={() => {setHistoryStatus("receiving")}} className="text-green-400 hover:text-blue-600">Принимал</button> /
-                    <button onClick={() => {setHistoryStatus("giving")}} className="text-green-400 hover:text-blue-600">Отдавал</button>
+                    {Object.entries(HISTORY_STATUS_LABELS).map(([value, label], index) => (
+                        <span key={value}>
+                            {index > 0 && "/ "}
+                            <button onClick={() => {setHistoryStatus(value)}} className="text-green-400 hover:text-blue-600">{label}</button>
+                        </span>
+                    ))}
                     <div className="text-green-400">]</div>
                 </div>
             </Div>
@@ -165,20 +175,7 @@ export default function DepartmentHistory() {
 
             {history.length > 0 && history.map((item) => {
                 return (
-                    <div key={item._id}>
-                        <Div>
-                            {item.type ? <span className="bg-red">Принял</span> : <span className="bg-green-400">Отдал</span>}: {item.department.fullName}
-                        </Div>
-                        <Li>
-                            Франчайзи: {item.franchisee.fullName} 
-                            {item.data.b121kol !== 0 && <span>12,5: <Info>{item.data.b121kol}</Info></span>}
-                            {item.data.b191kol !== 0 && <span>18,9(1): <Info>{item.data.b191kol}</Info></span>}
-                            {item.data.b197kol !== 0 && <span>18,9(7): <Info>{item.data.b197kol}</Info></span>}
-                        </Li>
-                        <Li>
-                            Дата и время: {moment(item.createdAt).tz('Asia/Almaty').format('YYYY-MM-DD HH:mm')}
-                        </Li>
-                    </div>
+                    <BottleHistoryItem key={item._id} item={item} />
                 )
             })}
 

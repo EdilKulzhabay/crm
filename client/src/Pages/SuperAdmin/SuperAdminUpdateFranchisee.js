@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import FranchiseeBottleAdjustment from "../../Components/FranchiseeBottleAdjustment";
 import { useNavigate, useParams } from "react-router-dom";
 import * as XLSX from "xlsx";
 import api from "../../api";
@@ -29,11 +30,6 @@ export default function SuperAdminUpdateFranchisee() {
     const [loading, setLoading] = useState(false);
     const [hasMore, setHasMore] = useState(true);
 
-    const [bottles, setBottles] = useState({
-        b121kol: "",
-        b191kol: "",
-        b197kol: ""
-    })
 
     const [warehouseBottles, setWarehouseBottles] = useState({
         fullB12: "", fullB19: "", emptyB12: "", emptyB19: ""
@@ -53,8 +49,10 @@ export default function SuperAdminUpdateFranchisee() {
         setDeleteObject(null)
     }
 
-    const handleBottlesChange = (event) => {
-        setBottles({ ...bottles, [event.target.name]: event.target.value });
+    const showMessage = (snackStatus, text) => {
+        setOpen(true);
+        setStatus(snackStatus);
+        setMessage(text);
     };
 
     const closeSnack = () => {
@@ -247,11 +245,6 @@ export default function SuperAdminUpdateFranchisee() {
                 setMessage(data.message);
                 setStatus("success");
                 getFranchiseeById()
-                setBottles({
-                    b121kol: "",
-                    b191kol: "",
-                    b197kol: ""
-                })
             }
         }).catch((e) => {
             console.log(e);
@@ -334,113 +327,11 @@ export default function SuperAdminUpdateFranchisee() {
                             <Info>{formatCurrency(info?.totalSum)}</Info>
                         </div>
                     </Li>
-                    <Li>
-                        <div className="flex items-center flex-wrap">
-                            <div>Количество 12,5 л.:</div>
-                            <Info>{franchisee.b121kol}</Info>
-                            <div>
-                            {" "}[{" "}
-                                <input
-                                    size={13}
-                                    style={{ fontSize: '16px' }}
-                                    className="bg-black outline-none border-b border-white border-dashed text-sm lg:text-base w-[50px] text-center"
-                                    name="b121kol"
-                                    value={bottles.b121kol}
-                                    inputMode="numeric"
-                                    pattern="-?\d*" // обновленный паттерн для поддержки минуса
-                                    onKeyPress={(event) => {
-                                        // Разрешаем ввод только цифр и знака минуса
-                                        const key = event.key;
-                                        const value = event.target.value;
-
-                                        if ((!/[0-9]/.test(key) && key !== '-') || (key === '-' && value.length > 0)) {
-                                            event.preventDefault(); // блокирует ввод символов, кроме цифр и минуса в начале
-                                        }
-                                    }}
-                                    onChange={(event) => {
-                                        handleBottlesChange(event);
-                                    }}
-                                />{" "}
-                                ] шт
-                            </div>
-                        </div>
-                    </Li>
-                    <Li>
-                        <div className="flex items-center flex-wrap">
-                            <div>Количество 18,9 л. (1):</div>
-                            <Info>{franchisee.b191kol}</Info>
-                            <div>
-                            {" "}[{" "}
-                                <input
-                                    size={13}
-                                    style={{ fontSize: '16px' }}
-                                    className="bg-black outline-none border-b border-white border-dashed text-sm lg:text-base w-[50px] text-center"
-                                    name="b191kol"
-                                    value={bottles.b191kol}
-                                    inputMode="numeric"
-                                    pattern="-?\d*" // обновленный паттерн для поддержки минуса
-                                    onKeyPress={(event) => {
-                                        // Разрешаем ввод только цифр и знака минуса
-                                        const key = event.key;
-                                        const value = event.target.value;
-
-                                        if ((!/[0-9]/.test(key) && key !== '-') || (key === '-' && value.length > 0)) {
-                                            event.preventDefault(); // блокирует ввод символов, кроме цифр и минуса в начале
-                                        }
-                                    }}
-                                    onChange={(event) => {
-                                        handleBottlesChange(event);
-                                    }}
-                                />{" "}
-                                ] шт
-                            </div>
-                        </div>
-                    </Li>
-                    <Li>
-                        <div className="flex items-center flex-wrap">
-                            <div>Количество 18,9 л. (7):</div>
-                            <Info>{franchisee.b197kol}</Info>
-                            <div>
-                            {" "}[{" "}
-                                <input
-                                    size={13}
-                                    style={{ fontSize: '16px' }}
-                                    className="bg-black outline-none border-b border-white border-dashed text-sm lg:text-base w-[50px] text-center"
-                                    name="b197kol"
-                                    value={bottles.b197kol}
-                                    inputMode="numeric"
-                                    pattern="-?\d*" // обновленный паттерн для поддержки минуса
-                                    onKeyPress={(event) => {
-                                        // Разрешаем ввод только цифр и знака минуса
-                                        const key = event.key;
-                                        const value = event.target.value;
-
-                                        if ((!/[0-9]/.test(key) && key !== '-') || (key === '-' && value.length > 0)) {
-                                            event.preventDefault(); // блокирует ввод символов, кроме цифр и минуса в начале
-                                        }
-                                    }}
-                                    onChange={(event) => {
-                                        handleBottlesChange(event);
-                                    }}
-                                />{" "}
-                                ] шт
-                            </div>
-                        </div>
-                    </Li>
-                    {(bottles.b121kol !== ""  || bottles.b191kol !== ""  || bottles.b197kol !== "") && <Div>
-                        <MyButton click={() => {
-                            if (bottles.b121kol === "") {
-                                bottles.b121kol = franchisee?.b121kol
-                            }
-                            if (bottles.b191kol === "") {
-                                bottles.b191kol = franchisee?.b191kol
-                            }
-                            if (bottles.b197kol === "") {
-                                bottles.b197kol = franchisee?.b197kol
-                            }
-                            updateFranchiseeDataB("bottles", bottles)
-                        }}>Применить</MyButton>
-                    </Div>}
+                    <FranchiseeBottleAdjustment
+                        franchisee={franchisee}
+                        onAdjusted={getFranchiseeById}
+                        onMessage={showMessage}
+                    />
 
                     <Div />
                     <Div>Полные бутыли (склад): 12,5 л — <Info>{franchisee?.fullBottles?.b12 ?? 0}</Info> 18,9 л — <Info>{franchisee?.fullBottles?.b19 ?? 0}</Info></Div>

@@ -44,6 +44,7 @@ import ClientsByOpForm from "./Pages/ClientsByOpForm";
 import DepartmentHistory from "./Pages/DepartmentHistory";
 import SAAnalytics from "./Pages/SAAnalytics";
 import DepartmentInfo from "./Pages/DepartmentInfo";
+import BottleReport from "./Pages/BottleReport";
 import DepartmentInfoFranchisee from "./Pages/DepartmentInfoFranchisee";
 import DepartamentGivingSingle from "./Pages/Department/DepartamentGivingSingle";
 import AddOrder2 from "./Pages/AddOrder2";
@@ -142,6 +143,7 @@ export const router = createBrowserRouter([
     { path: "/departmentPage/:id", element: <DepartmentPage /> },
     { path: "/departmentHistory", element: <DepartmentHistory /> },
     { path: "/departmentInfo", element: <DepartmentInfo /> },
+    { path: "/bottleReport", element: <BottleReport /> },
     { path: "/departmentInfoFranchisee/:id", element: <DepartmentInfoFranchisee /> },
     { path: "/sAAnalytics", element: <SAAnalytics /> },
     { path: "/superAdminClientsVerify", element: <SuperAdminClientsVerify /> },
