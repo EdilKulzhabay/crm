@@ -5,6 +5,7 @@ import Client from "../Models/Client.js";
 import DepartmentHistory from "../Models/DepartmentHistory.js";
 import CourierAggregator from "../Models/CourierAggregator.js";
 import Courier from "../Models/Courier.js";
+import { tookAwayTotalsGroup } from "../utils/departmentBottles.js";
 
 // export const getAnalyticsData = async (req, res) => {
 //     try {
@@ -162,9 +163,7 @@ export const getAnalyticsData = async (req, res) => {
             {
                 $group: {
                     _id: null,
-                    totalTookAwayB121: { $sum: { $cond: ["$type", 0, "$data.b121kol"] } },
-                    totalTookAwayB191: { $sum: { $cond: ["$type", 0, "$data.b191kol"] } },
-                    totalTookAwayB197: { $sum: { $cond: ["$type", 0, "$data.b197kol"] } }
+                    ...tookAwayTotalsGroup()
                 }
             }  
         ])
@@ -449,9 +448,7 @@ export const getAdditionalRevenue = async (req, res) => {
             {
                 $group: {
                     _id: null,
-                    totalTookAwayB121: { $sum: { $cond: ["$type", 0, "$data.b121kol"] } },
-                    totalTookAwayB191: { $sum: { $cond: ["$type", 0, "$data.b191kol"] } },
-                    totalTookAwayB197: { $sum: { $cond: ["$type", 0, "$data.b197kol"] } }
+                    ...tookAwayTotalsGroup()
                 }
             }  
         ])
@@ -587,9 +584,7 @@ export const getFranchiseeAnalytics = async (req, res) => {
                     _id: {
                         franchiseeId: "$franchisee",
                     },
-                    totalTookAwayB121: { $sum: { $cond: ["$type", 0, "$data.b121kol"] } },
-                    totalTookAwayB191: { $sum: { $cond: ["$type", 0, "$data.b191kol"] } },
-                    totalTookAwayB197: { $sum: { $cond: ["$type", 0, "$data.b197kol"] } }
+                    ...tookAwayTotalsGroup()
                 }
             }  
         ])
@@ -784,8 +779,8 @@ export const getFranchiseeAnalytics = async (req, res) => {
         departmentHistoryStats.forEach(stat => {
             const franchiseeEntry = franchisee.find(fran => fran._id.toString() === stat._id.franchiseeId.toString())
             if (franchiseeEntry) {
-                franchiseeStats[franchiseeEntry._id].tookAwayB12 += stat.totalTookAwayB121
-                franchiseeStats[franchiseeEntry._id].tookAwayB19 += stat.totalTookAwayB191 + stat.totalTookAwayB197
+                franchiseeStats[franchiseeEntry._id].tookAwayB12 += stat.totalTookAwayB12
+                franchiseeStats[franchiseeEntry._id].tookAwayB19 += stat.totalTookAwayB19
             }
         })
 

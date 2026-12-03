@@ -36,6 +36,17 @@ const ApiPayInvoiceSchema = new mongoose.Schema(
             type: Number,
             required: true,
         },
+        /** Самовывоз в аквамаркете (приложение Franchisee): чей счёт */
+        aquaMarket: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "AquaMarket",
+            default: null,
+        },
+        /** Счёт уже засчитан в самовывоз — повторно использовать нельзя */
+        pickupApplied: {
+            type: Boolean,
+            default: false,
+        },
         description: {
             type: String,
             default: "",

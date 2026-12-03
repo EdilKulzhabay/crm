@@ -3,6 +3,8 @@ import { collectOrderPushTokens } from "../utils/clientPushTokens.js";
 import CourierRestrictions from "../Models/CourierRestrictions.js";
 import Order from "../Models/Order.js";
 import AquaMarket from "../Models/AquaMarket.js";
+import AquaMarketHistory from "../Models/AquaMarketHistory.js";
+import { buildRealizedHistoryDocs } from "../utils/realizedBottles.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
@@ -82,8 +84,8 @@ const deductBottleQueue = (queue, deliveredB12, deliveredB19) => {
 
         if (take12 > 0 || take19 > 0) {
             const key = String(entry.aquaMarketId);
-            const prev = marketMap.get(key) || { aquaMarketId: entry.aquaMarketId, b12: 0, b19: 0 };
-            marketMap.set(key, { aquaMarketId: entry.aquaMarketId, b12: prev.b12 + take12, b19: prev.b19 + take19 });
+            const prev = marketMap.get(key) || { aquaMarketId: entry.aquaMarketId, franchiseeId: entry.franchiseeId, b12: 0, b19: 0 };
+            marketMap.set(key, { ...prev, b12: prev.b12 + take12, b19: prev.b19 + take19 });
 
             entry.b12 -= take12;
             entry.b19 -= take19;
@@ -99,6 +101,17 @@ const deductBottleQueue = (queue, deliveredB12, deliveredB19) => {
         newQueue: workQueue.filter(e => e.b12 > 0 || e.b19 > 0),
         updates
     };
+};
+
+/** Записи "realized" для подсказки суперадмину; сбой не отменяет закрытие заказа (счётчики уже начислены) */
+const recordRealizedHistory = async (updates, orderId, courierId) => {
+    const docs = buildRealizedHistoryDocs({ updates, orderId, courierId });
+    if (docs.length === 0) return;
+    try {
+        await AquaMarketHistory.insertMany(docs);
+    } catch (error) {
+        console.error(`[completeOrderCourierAggregator] orderId=${orderId}: не удалось записать реализованные в историю`, error);
+    }
 };
 
 const logCourierIncomeChange = async ({
@@ -999,6 +1012,7 @@ export const completeOrderCourierAggregator = async (req, res) => {
                 )
             }
         }
+        await recordRealizedHistory(realizationByMarket.updates, orderId, courierId);
 
         await logCourierIncomeChange({
             courierId,

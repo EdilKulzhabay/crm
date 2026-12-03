@@ -61,6 +61,7 @@ import checkAuthAggregator from "./utils/checkAuthAggregator.js";
 import checkAuthPartner from "./utils/checkAuthPartner.js";
 import requireVerifiedPartner from "./utils/requireVerifiedPartner.js";
 import requireSuperAdmin from "./utils/requireSuperAdmin.js";
+import { requireDepartment, requireDepartmentOrSuperAdmin } from "./utils/requireDepartmentAccess.js";
 import checkAuthCarWash from "./utils/checkAuthCarWash.js";
 import checkAuthDeliveryPartner from "./utils/checkAuthDeliveryPartner.js";
 import { startPartnerLapseCheck } from "./utils/partnerLapseCheck.js";
@@ -254,8 +255,8 @@ app.post("/getSupportMessagesAdmin", OtherController.getSupportMessagesAdmin)
 
 /////USER
 app.get("/getMe", checkAuth, UserController.getMe);
-app.get("/getAllFranchisee", UserController.getAllFranchisee);
-app.get("/getAllFranchiseeforChangeClientFranchisee", UserController.getAllFranchiseeforChangeClientFranchisee);
+app.get("/getAllFranchisee", checkAuth, UserController.getAllFranchisee);
+app.get("/getAllFranchiseeforChangeClientFranchisee", checkAuth, requireSuperAdmin, UserController.getAllFranchiseeforChangeClientFranchisee);
 app.post("/register", UserController.register);
 app.post("/login", UserController.login);
 app.post("/getFranchiseeById", UserController.getFranchiseeById);
@@ -274,7 +275,7 @@ app.post(
     UserController.updateNotificationTypes
 );
 app.post("/getFranchiseeClients", UserController.getFranchiseeClients);
-app.post("/updateFranchiseeDataB", UserController.updateFranchiseeDataB);
+app.post("/updateFranchiseeDataB", checkAuth, requireSuperAdmin, UserController.updateFranchiseeDataB);
 
 //////Subscriptions
 app.get("/getAllSubscriptions", SubscriptionController.getAllSubscriptions);
@@ -367,20 +368,24 @@ app.post("/addOrderToAggregator", OrderController.addOrderToAggregator)
 app.get("/getAllOrderForToday", OrderController.getAllOrderForToday)
 app.get("/fixOrdersSum", OrderController.fixOrdersSum)
 //////DEPARTMENT
-app.get("/getDepartments", DepartmentController.getDepartments)
-app.get("/getFirstQueue", DepartmentController.getFirstQueue)
-app.get("/departmentSkip", DepartmentController.departmentSkip)
-app.post("/addDepartment", DepartmentController.addDepartment)
-app.post("/getDepartmentData", DepartmentController.getDepartmentData)
-app.post("/updateDepartmentData", DepartmentController.updateDepartmentData)
-app.post("/deleteDepartment", DepartmentController.deleteDepartment)
-app.post("/departmentAction", DepartmentController.departmentAction)
-app.post("/getDepartmentHistory", DepartmentController.getDepartmentHistory)
-app.post("/getDepartmentInfo", DepartmentController.getDepartmentInfo)
-app.post("/getDepartmentInfoFranchisee", DepartmentController.getDepartmentInfoFranchisee)
-app.post("/deleteDepartmentHistory", DepartmentController.deleteDepartmentHistory)
-app.post("/getReceivHistory", DepartmentController.getReceivHistory)
-app.post("/syncFranchiseeCourierData", DepartmentController.syncFranchiseeCourierData)
+app.get("/getDepartments", checkAuth, requireSuperAdmin, DepartmentController.getDepartments)
+app.get("/getFirstQueue", checkAuth, requireDepartment, DepartmentController.getFirstQueue)
+app.get("/departmentSkip", checkAuth, requireDepartment, DepartmentController.departmentSkip)
+app.post("/addDepartment", checkAuth, requireSuperAdmin, DepartmentController.addDepartment)
+app.post("/getDepartmentData", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentData)
+app.post("/updateDepartmentData", checkAuth, requireSuperAdmin, DepartmentController.updateDepartmentData)
+app.post("/deleteDepartment", checkAuth, requireSuperAdmin, DepartmentController.deleteDepartment)
+app.post("/departmentAction", checkAuth, requireDepartment, DepartmentController.departmentAction)
+app.post("/departmentDefect", checkAuth, requireDepartmentOrSuperAdmin, DepartmentController.departmentDefect)
+app.post("/adjustFranchiseeBottleLimit", checkAuth, requireSuperAdmin, DepartmentController.adjustFranchiseeBottleLimit)
+app.post("/getFranchiseeRealizationHint", checkAuth, requireSuperAdmin, DepartmentController.getFranchiseeRealizationHint)
+app.post("/getBottleReport", checkAuth, requireSuperAdmin, DepartmentController.getBottleReport)
+app.post("/getDepartmentHistory", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentHistory)
+app.post("/getDepartmentInfo", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentInfo)
+app.post("/getDepartmentInfoFranchisee", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentInfoFranchisee)
+app.post("/deleteDepartmentHistory", checkAuth, requireDepartmentOrSuperAdmin, DepartmentController.deleteDepartmentHistory)
+app.post("/getReceivHistory", checkAuth, requireDepartment, DepartmentController.getReceivHistory)
+app.post("/syncFranchiseeCourierData", checkAuth, requireSuperAdmin, DepartmentController.syncFranchiseeCourierData)
 
 ////////NOTIFICATION
 app.post("/getNotifications", NotificationController.getNotifications);
@@ -579,6 +584,7 @@ app.get("/getFranchiseeAnalytics", FAMobileController.getFranchiseeAnalytics)
 app.post("/toggleAquaMarketOnline", FAMobileController.toggleAquaMarketOnline)
 app.post("/franchiseeAquaMarketAction", FAMobileController.franchiseeAquaMarketAction)
 app.get("/getFranchiseeAquaMarketHistory", FAMobileController.getFranchiseeAquaMarketHistory)
+app.get("/getFranchiseeBottleReportMobile", FAMobileController.getFranchiseeBottleReportMobile)
 
 ///////FAQ
 app.post("/addFaq", FaqController.addFaq);

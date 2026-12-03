@@ -36,15 +36,13 @@ const UserSchema = new mongoose.Schema(
             default: "active",
         },
         notificationTypes: [],
-        b121kol: {
-            type: Number,
-            default: 9999
-        },
-        b191kol: {
+        // Франчайзи: сколько полных бутылей ещё может забрать в цехе (может быть < 0 — выдали больше лимита).
+        // См. utils/departmentBottles.js
+        b12kol: {
             type: Number,
             default: 0
         },
-        b197kol: {
+        b19kol: {
             type: Number,
             default: 0
         },
@@ -61,6 +59,11 @@ const UserSchema = new mongoose.Schema(
             b19: { type: Number, default: 0 }
         },
         emptyBottles: {
+            b12: { type: Number, default: 0 },
+            b19: { type: Number, default: 0 }
+        },
+        // Франчайзи: сколько бракованных бутылей сдал в цех за всё время (операции defect)
+        defective: {
             b12: { type: Number, default: 0 },
             b19: { type: Number, default: 0 }
         },

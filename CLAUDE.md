@@ -241,3 +241,48 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - CRM, суперадмин → «Партнёры по доставке» (`/superAdminDeliveryPartners`): `/getDeliveryPartnersAdmin`, `/saveDeliveryPartnerAdmin`, `/setDeliveryPartnerStatusAdmin`, `/searchCouriersForDeliveryPartnerAdmin {query}`, `/setCourierDeliveryPartnerAdmin {courierId, deliveryPartnerId|null}` (`requireSuperAdmin`). `/updateCourierAggregatorData` поля `deliveryPartner*` менять не даёт.
 - Индексы: `Order { courierAggregator: 1, "date.d": -1 }`, `CourierAggregator { deliveryPartner: 1 }`.
 - Тесты: `npm run test:partner` (`Controllers/__tests__/deliveryPartnerController.test.js`).
+
+## Бутыли: цех ↔ франчайзи (`DepartmentController`, `utils/departmentBottles.js`, `utils/departmentBottleLedger.js`)
+
+- Франчайзи — `User` с `role: "admin"`. `User.b12kol` / `b19kol` — «доступно к получению»: сколько полных бутылей 12,5 / 18,9 л он ещё может забрать в цехе; **может быть < 0** (выдали больше лимита — не блокируется, а помечается). Остатки на руках — `User.fullBottles` / `emptyBottles {b12, b19}`, брак за всё время — `User.defective {b12, b19}`.
+- `DepartmentHistory.operation` (правила — `utils/departmentBottles.js#franchiseeDeltaFor`):
+  - `give` — цех отпустил полные: лимит −N, полные +N. Если лимит после операции < 0 — `overLimit: true`.
+  - `receive` — цех принял пустые: лимит +N, пустые −N.
+  - `defect` — цех принял брак (бутыль остаётся в цехе): лимит −N, пустые −N, `defective` +N.
+  - `adjustment` — суперадмин: лимит ±N с обязательной причиной (`comment`), остатки не меняются. Так учитывается «мы должны франчайзи»: курьеры продали его бутыли, деньги ушли админу.
+  - Каждая запись хранит `limitAfter` (снимок лимита после операции), `department` (сотрудник цеха) или `author` (суперадмин).
+- Запись и откат — только через `bottleLedger` (`utils/departmentBottleLedger.js`): атомарный `$inc` франчайзи, затем запись в истории; не создалась — `$inc` откатывается. Удаление: `findOneAndDelete` первым шагом (повтор → 404), затем обратный `$inc`; не прошёл — запись возвращается. Без транзакций.
+- Эндпоинты:
+  - `POST /departmentAction {franchisee, data: {b12kol, b19kol}}` — активный сотрудник цеха (`requireDepartment`); `give`/`receive` по `Department.receiving`, не из запроса. Ответ `{overLimit, limitAfter}`.
+  - `POST /departmentDefect {franchisee, data}` — приёмщик (`receiving: true`) или суперадмин (`requireDepartmentOrSuperAdmin`).
+  - `POST /adjustFranchiseeBottleLimit {franchisee, data (со знаком), comment}` — суперадмин. Абсолютной установки лимита нет (`/updateFranchiseeDataB` его больше не меняет).
+  - `POST /deleteDepartmentHistory {id}` — приёмщик удаляет `receive`/`defect`, выдающий — `give`, суперадмин — любые (`deletableOperationsFor`).
+  - Отчёты (`/getDepartmentInfo`, `/getDepartmentInfoFranchisee`, `/getDepartmentHistory {status: all|receiving|giving|defect|adjustment}`) — суперадмин. Итоги `totalGiven/Received/Defect/AdjustmentB12/B19` (`departmentTotalsGroup`), в аналитике `totalTookAwayB12/B19`.
+- Количества: целые 0…100000, хотя бы одно > 0 (корректировка — со знаком, ≠ 0), причина до 500 символов; иначе 400.
+- Миграция старых данных: `migrations/merge_bottle_limit_fields.js` (`--dry-run`): `b121kol` → `b12kol` (9999 → 0), `b191kol + b197kol` → `b19kol`, `DepartmentHistory.type` → `operation`. Перед запуском — `mongodump` коллекций `users` и `departmenthistories`; старый бэкенд остановить (иначе он запишет старые поля обратно). Повторный запуск безопасен.
+- CRM: ввод — `client/src/Components/DepartmentBottleInputs.js` (подсказка «сверх лимита»), запись истории — `BottleHistoryItem.js`, корректировка в карточке франчайзи — `FranchiseeBottleAdjustment.js`; брак — блок на странице «Принять бутыли».
+- Тесты: `npm run test:partner` (`utils/__tests__/departmentBottles.test.js`, `departmentBottleLedger.test.js`, `requireDepartmentAccess.test.js`).
+
+## Приложение Franchisee: сессия и склад аквамаркета (`FAMobileController`)
+
+- Авторизация — `utils/franchiseeAppAuth.js`: токен `{_id}` на 90 дней, продлевается при каждом запуске (`/getFranchiseeData`, `/getAquaMarketDataMobile` возвращают новый `token`). 401 `TOKEN_MISSING|TOKEN_EXPIRED|TOKEN_INVALID|USER_NOT_FOUND` и 403 `ACCOUNT_BLOCKED|WRONG_ROLE` — приложение выходит (`Franchisee/src/utils/session.ts`); остальные ошибки и отсутствие сети сессию не трогают. В приложение франчайзи пускается только `role: "admin"` со `status: "active"`. Внутренние ошибки (500) наружу не отдаются.
+- Склад (`utils/aquaMarketStock.js`): количества — целые 0…100000; списание `full`/`empty` и `User.fullBottles` — атомарным `findOneAndUpdate` с `$gte` (параллельные запросы не уводят в минус). Сбой обновления курьера откатывает склад; сбой записи истории только логируется.
+- Самовывоз Kaspi: `/createAquaMarketPickupQr` пишет `ApiPayInvoice.aquaMarket`; `/completeAquaMarketPickup {paymentType: "kaspi", invoiceId}` проверяет счёт этого аквамаркета в ApiPay, сумму берёт из счёта и помечает `pickupApplied` (повтор — 409). Наличные — сумма от сотрудника, только проверка формата.
+- Тесты: `npm run test:partner` (`franchiseeAppAuth.test.js`, `aquaMarketStock.test.js`).
+
+## Реализованные бутыли (этап 3)
+- Курьер закрывает заказ → `completeOrderCourierAggregator` списывает доставленное из FIFO `bottleQueue`, увеличивает `AquaMarket.realized` и пишет по каждому аквамаркету запись `AquaMarketHistory` с `actionType: "realized"` (`order`, `courierAggregator`, `franchisee`, `bottles`). Логика — `utils/realizedBottles.js`. Сбой записи истории только логируется: заказ уже закрыт.
+- Записи `realized` исключены из общих списков и графиков истории аквамаркета (`getAquaMarketBottleHistory`, аналитика франчайзи в приложении, история в CRM) — там суммируются все записи подряд.
+- Подсказка суперадмину перед корректировкой лимита: `POST /getFranchiseeRealizationHint {franchisee, startDate?, endDate?}` (суперадмин). Без дат период — с последней корректировки (`DepartmentHistory.operation = adjustment`, начало исключительное), если её нет — за всё время. Возвращает реализованные, выдачу курьерам, возврат полных и сданные пустые (пустые = при выдаче + при приёме). Лимит сам не меняется — суперадмин подставляет числа в форму корректировки (`FranchiseeRealizationHint` в CRM).
+- Старые закрытые заказы записей `realized` не имеют: подсказка за прошлые периоды будет занижена.
+
+## Отчёт по бутылям за период (этап 4)
+- Чистая логика — `utils/bottleReport.js` (период, пайплайны, сборка ответа), загрузка из базы — `utils/bottleReportLoader.js`. Период — дни Алматы ГГГГ-ММ-ДД, не больше 366 дней.
+- `POST /getBottleReport {startDate, endDate}` (суперадмин) — все франчайзи; страница CRM `/bottleReport` (ссылки со «Сводных данных цеха» и списка сотрудников цеха).
+- `GET /getFranchiseeBottleReportMobile?from&to` (токен франчайзи) — только свой франчайзи; блок на экране «Аналитика» приложения Franchisee.
+- По франчайзи (DepartmentHistory): отпущено, принято, брак, корректировки, выдачи сверх лимита; остатки — лимит, полные/пустые на руках, брак всего.
+- По аквамаркету (AquaMarketHistory): курьерам отдано, пустые от курьеров (при выдаче + при приёме), курьеры вернули полных, реализовано, самовывоз (бутыли, сумма, количество), пополнено (`franchiseeFill` + `fill` из CRM), франчайзи забрал пустых; остатки — полные, пустые, реализовано всего.
+
+## Франчайзи ↔ аквамаркет (этап 5)
+- `POST /franchiseeAquaMarketAction {aquaMarketId, actionType, bottles}` (токен франчайзи, только свой аквамаркет). Действия описаны в `utils/aquaMarketStock.js` → `franchiseeActionFlow`: `fill` (полные франчайзи → аквамаркет, история `franchiseeFill`), `takeEmpty` (пустые аквамаркета → франчайзи, `franchiseeEmptyPickup`), `takeFull` (полные аквамаркета → франчайзи, `franchiseeFullPickup`).
+- Источник списывается атомарно с проверкой остатка, получателю добавляется; при сбое списание откатывается. Новое действие — добавить запись в `FRANCHISEE_ACTION_FLOWS`, enum `AquaMarketHistory.actionType` и `MARKET_ACTIONS` в `utils/bottleReport.js`.

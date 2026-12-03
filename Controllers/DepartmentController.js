@@ -6,6 +6,28 @@ import User from "../Models/User.js";
 import CourierAggregator from "../Models/CourierAggregator.js";
 import bcrypt from "bcrypt";
 import { sendEmailAboutAggregator } from "./SendEmailOrder.js";
+import {
+    BottleInputError,
+    OPERATIONS,
+    parseBottleCounts,
+    parseAdjustmentCounts,
+    parseComment,
+    operationForDepartment,
+    deletableOperationsFor,
+    historyStatusFilter,
+    departmentTotalsGroup,
+} from "../utils/departmentBottles.js";
+import { bottleLedger, FranchiseeNotFoundError, FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
+import AquaMarket from "../Models/AquaMarket.js";
+import AquaMarketHistory from "../Models/AquaMarketHistory.js";
+import {
+    REALIZATION_HINT_GROUP,
+    realizationHintMatch,
+    resolveHintPeriod,
+    summarizeRealizationRows,
+} from "../utils/realizedBottles.js";
+import { parseReportRange } from "../utils/bottleReport.js";
+import { loadBottleReport } from "../utils/bottleReportLoader.js";
 
 // Маппинг между франчайзи и курьерами по fullName
 const franchiseeCourierMapping = {
@@ -56,7 +78,7 @@ export const addDepartment = async (req, res) => {
 
 export const getDepartments = async (req, res) => {
     try {
-        const departments = await Department.find()
+        const departments = await Department.find().select("-password").lean()
 
         res.json({departments})
     } catch (error) {
@@ -70,12 +92,12 @@ export const getDepartments = async (req, res) => {
 export const getDepartmentData = async (req, res) => {
     try {
         const { id } = req.body
-        const department = await Department.findById(id)
-
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ success: false, message: "Неверный сотрудник" });
+        }
+        const department = await Department.findById(id).select("-password").lean();
         if (!department) {
-            res.status(500).json({
-                message: "Department not found",
-            });
+            return res.status(404).json({ success: false, message: "Сотрудник не найден" });
         }
 
         res.json({department})
@@ -87,19 +109,28 @@ export const getDepartmentData = async (req, res) => {
     }
 }
 
+const EDITABLE_DEPARTMENT_FIELDS = Object.freeze(["fullName", "userName"]);
+const MAX_DEPARTMENT_FIELD_LENGTH = 100;
+
 export const updateDepartmentData = async (req, res) => {
     try {
         const { departmentId, field, value } = req.body;
-
-        const department = await Department.findById(departmentId);
-        if (!department) {
-            return res
-                .status(404)
-                .json({ success: false, message: "Client not found" });
+        // Из CRM меняются только эти поля (DepartmentPage); пароль, роль и прочее — нет
+        if (!EDITABLE_DEPARTMENT_FIELDS.includes(field)) {
+            return res.status(400).json({ success: false, message: "Это поле нельзя изменить" });
+        }
+        const trimmed = typeof value === "string" ? value.trim() : "";
+        if (!trimmed || trimmed.length > MAX_DEPARTMENT_FIELD_LENGTH) {
+            return res.status(400).json({ success: false, message: "Введите значение до 100 символов" });
+        }
+        if (!mongoose.Types.ObjectId.isValid(departmentId)) {
+            return res.status(400).json({ success: false, message: "Неверный сотрудник" });
         }
 
-        department[field] = value;
-        await department.save();
+        const department = await Department.findByIdAndUpdate(departmentId, { $set: { [field]: trimmed } });
+        if (!department) {
+            return res.status(404).json({ success: false, message: "Сотрудник не найден" });
+        }
 
         res.json({ success: true, message: "Данные успешно изменены" });
     } catch (error) {
@@ -132,69 +163,161 @@ export const deleteDepartment = async (req, res) => {
     }
 }
 
+const sendBottleError = (res, error, context) => {
+    if (error instanceof BottleInputError || error instanceof FranchiseeNotFoundError) {
+        return res.status(error.statusCode).json({ success: false, message: error.message });
+    }
+    console.error(`[${context}]`, error);
+    return res.status(500).json({ success: false, message: "Что-то пошло не так" });
+};
+
+function parseFranchiseeId(franchisee) {
+    if (!mongoose.isValidObjectId(franchisee)) {
+        throw new BottleInputError("Не выбран франчайзи");
+    }
+    return franchisee;
+}
+
+/** Выданные франчайзи полные бутыли сразу попадают к его курьеру (если он есть в маппинге) */
+async function addGivenBottlesToMappedCourier(franchiseeName, counts) {
+    const courierFullName = franchiseeCourierMapping[franchiseeName];
+    if (!courierFullName) return;
+
+    const courier = await CourierAggregator.findOneAndUpdate(
+        { fullName: courierFullName },
+        { $inc: { capacity12: counts.b12kol, capacity19: counts.b19kol } },
+        { new: true }
+    ).select("_id").lean();
+
+    if (!courier) {
+        console.warn(`[departmentAction] курьер ${courierFullName} для франчайзи ${franchiseeName} не найден`);
+        return;
+    }
+    sendEmailAboutAggregator(process.env.SENDINFOTOEMAIL, "bottles", `${courierFullName} отпустили бутыли`);
+}
+
+/**
+ * Цех отпускает полные (department.receiving = false) или принимает пустые (true).
+ * Тип операции берётся из профиля сотрудника цеха, а не из запроса.
+ * Выдача сверх лимита проходит, но помечается (overLimit) — это видно в ответе и в истории.
+ */
 export const departmentAction = async (req, res) => {
     try {
-        const {id, franchisee, type, data} = req.body
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const counts = parseBottleCounts(req.body.data);
+        const operation = operationForDepartment(req.department);
 
-        const history = new DepartmentHistory({
-            department: id,
-            franchisee,
-            type,
-            data
-        })
-
-        await history.save()
-
-        const fran = await User.findById(franchisee)
-        const d121 = data.b121kol || 0
-        const d19 = (data.b191kol || 0) + (data.b197kol || 0)
-        if (type) {
-            fran.b121kol = fran.b121kol + d121
-            fran.b191kol = fran.b191kol + (data.b191kol || 0)
-            fran.b197kol = fran.b197kol + (data.b197kol || 0)
-            fran.emptyBottles = {
-                b12: (fran.emptyBottles?.b12 || 0) - d121,
-                b19: (fran.emptyBottles?.b19 || 0) - d19
-            }
-        } else {
-            fran.b121kol = fran.b121kol - d121
-            fran.b191kol = fran.b191kol - (data.b191kol || 0)
-            fran.b197kol = fran.b197kol - (data.b197kol || 0)
-            fran.fullBottles = {
-                b12: (fran.fullBottles?.b12 || 0) + d121,
-                b19: (fran.fullBottles?.b19 || 0) + d19
-            }
-        }
-
-        await fran.save()
-
-        // Обновляем данные связанного курьера
-        const courierFullName = franchiseeCourierMapping[fran.fullName];
-        if (courierFullName && !type) {
-            const courier = await CourierAggregator.findOne({ fullName: courierFullName });
-            if (courier) {
-                courier.capacity12 = (courier.capacity12 || 0) + data.b121kol;
-                courier.capacity19 = (courier.capacity19 || 0) + data.b191kol + data.b197kol;
-                await courier.save();
-                console.log(`Обновлены данные курьера ${courierFullName}: capacity12=${courier.capacity12}, capacity19=${courier.capacity19}`);
-                const mail = process.env.SENDINFOTOEMAIL
-                const sendText = `${courierFullName} отпустили бутыли`
-                sendEmailAboutAggregator(mail, "bottles", sendText)
-            } else {
-                console.log(`Курьер с именем ${courierFullName} не найден`);
-            }
-        } else {
-            console.log(`Маппинг для франчайзи ${fran.fullName} не найден`);
-        }
-
-        res.json({
-            success: true
-        })
-    } catch (error) {
-        console.log(error);
-        res.status(500).json({
-            message: "Что-то пошло не так",
+        const { history, franchisee } = await bottleLedger.record({
+            operation,
+            franchiseeId,
+            counts,
+            departmentId: req.department._id,
         });
+
+        if (operation === OPERATIONS.give) {
+            // Бутыли франчайзи уже учтены: сбой у курьера не должен отменять операцию и провоцировать повтор
+            await addGivenBottlesToMappedCourier(franchisee.fullName, counts).catch((error) =>
+                console.error("[departmentAction] не удалось обновить курьера:", error)
+            );
+        }
+
+        return res.json({ success: true, overLimit: history.overLimit, limitAfter: history.limitAfter });
+    } catch (error) {
+        return sendBottleError(res, error, "departmentAction");
+    }
+}
+
+/**
+ * Брак: франчайзи сдал бракованные бутыли. Лимит −N, пустые на руках −N, счётчик брака +N.
+ * Записывает приёмщик цеха или суперадмин (тогда он — автор операции).
+ */
+export const departmentDefect = async (req, res) => {
+    try {
+        if (req.department && req.department.receiving !== true) {
+            return res.status(403).json({ success: false, message: "Брак записывает приёмщик" });
+        }
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const counts = parseBottleCounts(req.body.data);
+
+        const { history } = await bottleLedger.record({
+            operation: OPERATIONS.defect,
+            franchiseeId,
+            counts,
+            departmentId: req.department?._id ?? null,
+            authorId: req.department ? null : req.userId,
+        });
+
+        return res.json({ success: true, limitAfter: history.limitAfter });
+    } catch (error) {
+        return sendBottleError(res, error, "departmentDefect");
+    }
+}
+
+/**
+ * Ручная корректировка лимита «доступно к получению» суперадмином: ±N с обязательной причиной.
+ * Например, курьеры продали бутыли франчайзи, деньги ушли админу — франчайзи может забрать больше.
+ */
+export const adjustFranchiseeBottleLimit = async (req, res) => {
+    try {
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const counts = parseAdjustmentCounts(req.body.data);
+        const comment = parseComment(req.body.comment);
+
+        const { history } = await bottleLedger.record({
+            operation: OPERATIONS.adjustment,
+            franchiseeId,
+            counts,
+            authorId: req.userId,
+            comment,
+        });
+
+        return res.json({ success: true, limitAfter: history.limitAfter });
+    } catch (error) {
+        return sendBottleError(res, error, "adjustFranchiseeBottleLimit");
+    }
+}
+
+/**
+ * Подсказка суперадмину перед корректировкой лимита: сколько бутылей курьеры реализовали
+ * из аквамаркетов франчайзи за период (по умолчанию — с последней корректировки).
+ */
+export const getFranchiseeRealizationHint = async (req, res) => {
+    try {
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const [lastAdjustment, aquaMarkets] = await Promise.all([
+            DepartmentHistory.findOne({ franchisee: franchiseeId, operation: OPERATIONS.adjustment })
+                .sort({ createdAt: -1 })
+                .select("createdAt data comment")
+                .lean(),
+            AquaMarket.find({ franchisee: franchiseeId }).select("_id").lean(),
+        ]);
+        const period = resolveHintPeriod(req.body, lastAdjustment?.createdAt ?? null, new Date());
+
+        const rows = aquaMarkets.length === 0 ? [] : await AquaMarketHistory.aggregate([
+            { $match: realizationHintMatch(aquaMarkets.map(({ _id }) => _id), period) },
+            { $group: REALIZATION_HINT_GROUP },
+        ]);
+
+        return res.json({
+            success: true,
+            period,
+            aquaMarketCount: aquaMarkets.length,
+            lastAdjustment,
+            ...summarizeRealizationRows(rows),
+        });
+    } catch (error) {
+        return sendBottleError(res, error, "getFranchiseeRealizationHint");
+    }
+}
+
+/** Отчёт по бутылям за период по всем франчайзи и их аквамаркетам (суперадмин) */
+export const getBottleReport = async (req, res) => {
+    try {
+        const range = parseReportRange(req.body.startDate, req.body.endDate);
+        const report = await loadBottleReport({ range });
+        return res.json({ success: true, ...report });
+    } catch (error) {
+        return sendBottleError(res, error, "getBottleReport");
     }
 }
 
@@ -232,7 +355,7 @@ export const getFirstQueue = async (req, res) => {
         let franchisee = null
         if (queue) {
             const id = queue.franchisee
-            franchisee = await User.findById(id)
+            franchisee = await User.findById(id).select("_id fullName b12kol b19kol").lean()
         }
 
         if (franchisee === null) {
@@ -253,6 +376,12 @@ export const getFirstQueue = async (req, res) => {
     }
 }
 
+/** Связанные документы для истории — только имена (без паролей и прочих полей) */
+const populateHistory = (query) => query
+    .populate("department", "fullName")
+    .populate("franchisee", "fullName")
+    .populate("author", "fullName")
+
 export const getDepartmentHistory = async (req, res) => {
     try {
         const {startDate, endDate, franchisee, status} = req.body
@@ -266,21 +395,13 @@ export const getDepartmentHistory = async (req, res) => {
             filter.franchisee = franchisee
         }
 
-        if (status !== "all") {
-            const type = status === "receiving" ? true : false
-            filter.type = type
-        }
+        Object.assign(filter, historyStatusFilter(status))
 
-        const history = await DepartmentHistory.find(filter)
-        .populate("department")
-        .populate("franchisee")
+        const history = await populateHistory(DepartmentHistory.find(filter).sort({ createdAt: -1 })).lean()
 
         res.json({history})
     } catch (error) {
-        console.log(error);
-        res.status(500).json({
-            message: "Что-то пошло не так",
-        });
+        return sendBottleError(res, error, "getDepartmentHistory");
     }
 }
 
@@ -302,19 +423,11 @@ export const getDepartmentInfo = async (req, res) => {
         const stats = await DepartmentHistory.aggregate([
             { $match: filter },
             {
-                $group: {
-                    _id: null,
-                    totalB121: { $sum: { $cond: ["$type", 0, "$data.b121kol"] } },
-                    totalB191: { $sum: { $cond: ["$type", 0, "$data.b191kol"] } },
-                    totalB197: { $sum: { $cond: ["$type", 0, "$data.b197kol"] } },
-                    totalB1212: { $sum: { $cond: ["$type", "$data.b121kol", 0] } },
-                    totalB1912: { $sum: { $cond: ["$type", "$data.b191kol", 0] } },
-                    totalB1972: { $sum: { $cond: ["$type", "$data.b197kol", 0] } },
-                }
+                $group: { _id: null, ...departmentTotalsGroup() }
             }
         ])
 
-        const franchisees = await User.find({role: "admin"}).select("_id fullName b121kol b191kol b197kol")
+        const franchisees = await User.find({role: FRANCHISEE_ROLE}).select("_id fullName b12kol b19kol defective")
 
         res.json({franchisees, stats: stats[0] || {}})
     } catch (error) {
@@ -336,7 +449,13 @@ export const getDepartmentInfoFranchisee = async (req, res) => {
         tomorrow.setDate(today.getDate() + 1);
         tomorrow.setHours(0, 0, 0, 0);
 
-        const franchisee = await User.findById(id)
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({ success: false, message: "Неверный идентификатор франчайзи" });
+        }
+        const franchisee = await User.findById(id).select("-password").lean()
+        if (!franchisee) {
+            return res.status(404).json({ success: false, message: "Франчайзи не найден" });
+        }
 
         const filter = {
             franchisee: new mongoose.Types.ObjectId(id),
@@ -346,25 +465,15 @@ export const getDepartmentInfoFranchisee = async (req, res) => {
         const stats = await DepartmentHistory.aggregate([
             { $match: filter },
             {
-                $group: {
-                    _id: null,
-                    totalB121: { $sum: { $cond: ["$type", 0, "$data.b121kol"] } },
-                    totalB191: { $sum: { $cond: ["$type", 0, "$data.b191kol"] } },
-                    totalB197: { $sum: { $cond: ["$type", 0, "$data.b197kol"] } },
-                    totalB1212: { $sum: { $cond: ["$type", "$data.b121kol", 0] } },
-                    totalB1912: { $sum: { $cond: ["$type", "$data.b191kol", 0] } },
-                    totalB1972: { $sum: { $cond: ["$type", "$data.b197kol", 0] } },
-                }
+                $group: { _id: null, ...departmentTotalsGroup() }
             }
         ])
 
-        const history = await DepartmentHistory.find(filter)
-        .populate("department")
-        .populate("franchisee")
+        const history = await populateHistory(DepartmentHistory.find(filter).sort({ createdAt: -1 })).lean()
 
         if (stats.length > 0){
             const {_id, ...bottles} = stats[0]
-            const info = {...franchisee._doc, ...bottles}
+            const info = {...franchisee, ...bottles}
             return res.json({info, history})
         }
 
@@ -377,53 +486,37 @@ export const getDepartmentInfoFranchisee = async (req, res) => {
     }
 }
 
+/**
+ * Удаляет операцию и откатывает её у франчайзи ровно теми полями, которые она меняла (utils/departmentBottleLedger.js).
+ * Приёмщик удаляет приёмки и брак, выдающий — выдачи, суперадмин — любые (в т.ч. корректировки).
+ */
 export const deleteDepartmentHistory = async (req, res) => {
     try {
-        const {id} = req.body
-        const departmentHistory = await DepartmentHistory.findById(id)
-
-        const franchisee = departmentHistory.franchisee
-
-        const fran = await User.findById(franchisee)
-        const d121 = departmentHistory.data.b121kol || 0
-        const d19 = (departmentHistory.data.b191kol || 0) + (departmentHistory.data.b197kol || 0)
-        if (departmentHistory.type) {
-            fran.b121kol = fran.b121kol - d121
-            fran.b191kol = fran.b191kol - (departmentHistory.data.b191kol || 0)
-            fran.b197kol = fran.b197kol - (departmentHistory.data.b197kol || 0)
-            fran.fullBottles = {
-                b12: (fran.fullBottles?.b12 || 0) - d121,
-                b19: (fran.fullBottles?.b19 || 0) - d19
-            }
-        } else {
-            fran.b121kol = fran.b121kol + d121
-            fran.b191kol = fran.b191kol + (departmentHistory.data.b191kol || 0)
-            fran.b197kol = fran.b197kol + (departmentHistory.data.b197kol || 0)
-            fran.fullBottles = {
-                b12: (fran.fullBottles?.b12 || 0) + d121,
-                b19: (fran.fullBottles?.b19 || 0) + d19
-            }
+        const { id } = req.body
+        if (!mongoose.isValidObjectId(id)) {
+            throw new BottleInputError("Неверный идентификатор операции");
         }
 
-        await fran.save()
-
-        await DepartmentHistory.deleteOne({_id: id})
+        const removed = await bottleLedger.remove({ id, allowedOperations: deletableOperationsFor(req.department) });
+        if (!removed) {
+            return res.status(404).json({ success: false, message: "Операция не найдена или уже удалена" });
+        }
 
         res.json({
             success: true,
             message: "Удаление прошло успешно"
         })
     } catch (error) {
-        console.log(error);
-        res.status(500).json({
-            message: "Что-то пошло не так",
-        });
+        return sendBottleError(res, error, "deleteDepartmentHistory");
     }
 }
 
 export const getReceivHistory = async (req, res) => {
     try {
         const {id} = req.body
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({ success: false, message: "Неверный идентификатор франчайзи" });
+        }
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -432,17 +525,13 @@ export const getReceivHistory = async (req, res) => {
         tomorrow.setDate(today.getDate() + 1);
         tomorrow.setHours(0, 0, 0, 0);
 
-        const franchisee = await User.findById(id)
-
         const filter = {
             franchisee: new mongoose.Types.ObjectId(id),
             createdAt: { $gte: today, $lte: tomorrow },
-            type: true
+            operation: { $in: deletableOperationsFor(req.department) },
         }
 
-        const history = await DepartmentHistory.find(filter)
-        .populate("department")
-        .populate("franchisee")
+        const history = await populateHistory(DepartmentHistory.find(filter).sort({ createdAt: -1 })).lean()
 
         res.json({history})
     } catch (error) {
@@ -487,8 +576,8 @@ export const syncFranchiseeCourierData = async (req, res) => {
             const oldCapacity12 = courier.capacity12 || 0;
             const oldCapacity19 = courier.capacity19 || 0;
             
-            courier.capacity12 = franchisee.b121kol || 0;
-            courier.capacity19 = (franchisee.b191kol || 0) + (franchisee.b197kol || 0);
+            courier.capacity12 = franchisee.b12kol || 0;
+            courier.capacity19 = franchisee.b19kol || 0;
             
             await courier.save();
             

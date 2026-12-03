@@ -195,7 +195,7 @@ export const getMe = async (req, res) => {
 
 export const getAllFranchisee = async (req, res) => {
     try {
-        const franchisees = await User.find({role: "admin"});
+        const franchisees = await User.find({role: "admin"}).select("-password").lean();
 
         if (!franchisees) {
             return res.status(409).json({
@@ -214,7 +214,7 @@ export const getAllFranchisee = async (req, res) => {
 
 export const getAllFranchiseeforChangeClientFranchisee = async (req, res) => {
     try {
-        const franchisees = await User.find();
+        const franchisees = await User.find().select("-password").lean();
 
         if (!franchisees) {
             return res.status(409).json({
@@ -537,11 +537,9 @@ export const updateFranchiseeDataB = async (req, res) => {
             });
         }
 
-        if (change === "bottles") {
-            user.b121kol = changeData.b121kol
-            user.b191kol = changeData.b191kol
-            user.b197kol = changeData.b197kol
-        } else if (change === "isBussinessCenter") {
+        // Лимит бутылей (b12kol/b19kol) здесь не меняется: только корректировкой с причиной
+        // (/adjustFranchiseeBottleLimit), чтобы каждое изменение было в истории
+        if (change === "isBussinessCenter") {
             user.isBussinessCenter = changeData
         } else if (change === "fullBottles") {
             user.fullBottles = changeData

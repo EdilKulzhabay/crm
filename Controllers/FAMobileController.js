@@ -5,28 +5,79 @@ import CourierAggregator from "../Models/CourierAggregator.js";
 import ApiPayInvoice from "../Models/ApiPayInvoice.js";
 import Order from "../Models/Order.js";
 import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
+import { REALIZED_ACTION } from "../utils/realizedBottles.js";
+import { parseReportRange } from "../utils/bottleReport.js";
+import { loadBottleReport } from "../utils/bottleReportLoader.js";
+import { APP_AUTH_CODES, authenticateAppRequest, signAppToken, toAuthErrorResponse } from "../utils/franchiseeAppAuth.js";
+import { FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
+import { franchiseeActionFlow, incFor, isInvoicePaid, pairTotal, parseBottlePair, parseOptionalCourierId, parsePaymentType, parsePickupAmount, stockFilter } from "../utils/aquaMarketStock.js";
 import { createQrInvoice as apipayCreateQrInvoice, getInvoice as apipayGetInvoice } from "../utils/apipay.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const verifyFranchiseeToken = async (req) => {
-    const token = (req.headers.authorization || "").replace(/Bearer\s?/, "");
-    if (!token) throw Object.assign(new Error("Нет токена"), { statusCode: 403 });
-    const decoded = jwt.verify(token, process.env.SecretKey);
-    const user = await User.findById(decoded._id).select("-password");
-    if (!user) throw Object.assign(new Error("Пользователь не найден"), { statusCode: 404 });
-    return user;
+// Сессии приложения — utils/franchiseeAppAuth.js (401 — выход, 403 ACCOUNT_BLOCKED / WRONG_ROLE — тоже выход)
+const findFranchisee = (id) => User.findById(id).select("-password");
+const findAquaMarket = (id) => AquaMarket.findById(id).select("-password");
+
+const verifyFranchiseeToken = (req) => authenticateAppRequest(req, {
+    findAccount: findFranchisee,
+    secret: process.env.SecretKey,
+    requireRole: FRANCHISEE_ROLE,
+    requireActive: true,
+});
+
+const verifyAquaMarketToken = (req) => authenticateAppRequest(req, {
+    findAccount: findAquaMarket,
+    secret: process.env.SecretKey,
+});
+
+const sendAppError = (res, error, context) => {
+    const { status, body } = toAuthErrorResponse(error);
+    if (status >= 500) console.error(`[${context}]`, error);
+    return res.status(status).json(body);
 };
 
-const verifyAquaMarketToken = async (req) => {
-    const token = (req.headers.authorization || "").replace(/Bearer\s?/, "");
-    if (!token) throw Object.assign(new Error("Нет токена"), { statusCode: 403 });
-    const decoded = jwt.verify(token, process.env.SecretKey);
-    const aquaMarket = await AquaMarket.findById(decoded._id).select("-password");
-    if (!aquaMarket) throw Object.assign(new Error("Аквамаркет не найден"), { statusCode: 404 });
-    return aquaMarket;
+const LOGIN_FAILED_MESSAGE = "Неверный логин или пароль";
+
+// ─── Склад аквамаркета (без транзакций: атомарный $inc + откат при сбое) ────────
+
+const httpError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const negateInc = (inc) => Object.fromEntries(Object.entries(inc).map(([key, value]) => [key, -value]));
+const NO_BOTTLES_MESSAGE = "Укажите количество бутылей";
+
+const findCourierOrFail = async (courierId, fields) => {
+    if (!courierId) return null;
+    const courier = await CourierAggregator.findById(courierId).select(fields).lean();
+    if (!courier) throw httpError(404, "Курьер не найден");
+    return courier;
 };
+
+/** Атомарно меняет склад; null от findOneAndUpdate = остатка не хватило */
+const updateAquaMarketStock = async (filter, inc, insufficientMessage) => {
+    const updated = await AquaMarket.findOneAndUpdate(filter, { $inc: inc }, { new: true }).select("-password");
+    if (!updated) throw httpError(400, insufficientMessage);
+    return updated;
+};
+
+const revertAquaMarketStock = (aquaMarketId, inc) =>
+    AquaMarket.updateOne({ _id: aquaMarketId }, { $inc: negateInc(inc) })
+        .catch((error) => console.error(`[aquaMarketStock] НЕ удалось откатить склад ${aquaMarketId}`, inc, error));
+
+/** Обновляет курьера; при сбое откатывает склад и пробрасывает ошибку */
+const updateCourierOrRevert = async (courierId, courierUpdate, aquaMarketId, stockInc) => {
+    try {
+        await CourierAggregator.updateOne({ _id: courierId }, courierUpdate);
+    } catch (error) {
+        await revertAquaMarketStock(aquaMarketId, stockInc);
+        throw error;
+    }
+};
+
+/** История — журнал уже проведённой операции: её сбой не отменяет движение бутылей, но пишется в лог */
+const recordAquaMarketHistory = (entry) =>
+    AquaMarketHistory.create(entry)
+        .catch((error) => console.error("[aquaMarketHistory] не удалось записать историю", entry, error));
+const readLoginField = (value) => (typeof value === "string" ? value.trim() : "");
 
 // Убирает из FIFO-очереди курьера полные бутыли, ранее выданные ИМЕННО этим аквамаркетом
 // (если курьер возвращает их обратно тому же аквамаркету — они не были и не будут реализованы).
@@ -86,32 +137,32 @@ const applyAquaMarketStopRemoval = async (courierOrders, aquaMarketId, updateOps
 
 export const franchiseeLogin = async (req, res) => {
     try {
-        const { mail, password } = req.body;
-        const candidate = await User.findOne({ mail });
-        if (!candidate) return res.status(400).json({ success: false, message: "Неверный логин или пароль" });
-        const isValidPass = await bcrypt.compare(password, candidate.password);
-        if (!isValidPass) return res.status(400).json({ success: false, message: "Неверный логин или пароль" });
-        if (candidate.status !== "active") return res.status(403).json({ success: false, message: "Аккаунт заблокирован" });
-        const token = jwt.sign({ _id: candidate._id }, process.env.SecretKey, { expiresIn: "30d" });
+        const mail = readLoginField(req.body?.mail);
+        const password = typeof req.body?.password === "string" ? req.body.password : "";
+        if (!mail || !password) return res.status(400).json({ success: false, message: LOGIN_FAILED_MESSAGE });
+
+        const candidate = await User.findOne({ mail, role: FRANCHISEE_ROLE });
+        const isValidPass = candidate ? await bcrypt.compare(password, candidate.password) : false;
+        if (!isValidPass) return res.status(400).json({ success: false, message: LOGIN_FAILED_MESSAGE });
+        if (candidate.status !== "active") {
+            return res.status(403).json({ success: false, code: APP_AUTH_CODES.blocked, message: "Аккаунт заблокирован" });
+        }
+
+        const token = signAppToken(candidate._id, process.env.SecretKey);
         const { password: _, ...userData } = candidate.toObject();
         return res.json({ success: true, token, userData });
     } catch (error) {
-        console.log(error);
-        return res.status(500).json({ success: false, message: "Что-то пошло не так" });
+        return sendAppError(res, error, "franchiseeLogin");
     }
 };
 
+// Вызывается при каждом запуске приложения: проверяет сессию и продлевает её новым токеном
 export const getFranchiseeData = async (req, res) => {
     try {
-        const token = (req.headers.authorization || "").replace(/Bearer\s?/, "");
-        if (!token) return res.status(403).json({ success: false, message: "Нет доступа" });
-        const decoded = jwt.verify(token, process.env.SecretKey);
-        const user = await User.findById(decoded._id).select("-password");
-        if (!user) return res.status(404).json({ success: false, message: "Пользователь не найден" });
-        return res.json({ success: true, userData: user });
+        const user = await verifyFranchiseeToken(req);
+        return res.json({ success: true, userData: user, token: signAppToken(user._id, process.env.SecretKey) });
     } catch (error) {
-        console.log(error);
-        return res.status(500).json({ success: false, message: "Что-то пошло не так" });
+        return sendAppError(res, error, "getFranchiseeData");
     }
 };
 
@@ -119,41 +170,29 @@ export const getFranchiseeData = async (req, res) => {
 
 export const aquaMarketLogin = async (req, res) => {
     try {
-        const { userName, password } = req.body;
+        const userName = readLoginField(req.body?.userName);
+        const password = typeof req.body?.password === "string" ? req.body.password : "";
+        if (!userName || !password) return res.status(400).json({ success: false, message: LOGIN_FAILED_MESSAGE });
+
         const candidate = await AquaMarket.findOne({ userName });
-        if (!candidate) return res.status(400).json({ success: false, message: "Неверный логин или пароль" });
-        const isValidPass = await bcrypt.compare(password, candidate.password);
-        if (!isValidPass) return res.status(400).json({ success: false, message: "Неверный логин или пароль" });
-        const token = jwt.sign({ _id: candidate._id }, process.env.SecretKey, { expiresIn: "30d" });
+        const isValidPass = candidate ? await bcrypt.compare(password, candidate.password) : false;
+        if (!isValidPass) return res.status(400).json({ success: false, message: LOGIN_FAILED_MESSAGE });
+
+        const token = signAppToken(candidate._id, process.env.SecretKey);
         const { password: _, ...userData } = candidate.toObject();
         return res.json({ success: true, token, userData });
     } catch (error) {
-        console.log(error);
-        return res.status(500).json({ success: false, message: "Что-то пошло не так" });
+        return sendAppError(res, error, "aquaMarketLogin");
     }
 };
 
+// Вызывается при каждом запуске приложения: проверяет сессию и продлевает её новым токеном
 export const getAquaMarketData = async (req, res) => {
     try {
-        const authHeader = req.headers.authorization;
-        console.log("[getAquaMarketData] header:", authHeader);
-        const token = (authHeader || "").replace(/Bearer\s?/, "");
-        if (!token) return res.status(403).json({ success: false, message: "Нет доступа" });
-        let decoded;
-        try {
-            decoded = jwt.verify(token, process.env.SecretKey);
-        } catch (jwtErr) {
-            console.error("[getAquaMarketData] JWT verify error:", jwtErr.message);
-            return res.status(403).json({ success: false, message: "Неверный токен" });
-        }
-        console.log("[getAquaMarketData] decoded._id:", decoded._id);
-        const aquaMarket = await AquaMarket.findById(decoded._id).select("-password");
-        console.log("[getAquaMarketData] found:", aquaMarket?._id ?? "NOT FOUND");
-        if (!aquaMarket) return res.status(404).json({ success: false, message: "Аквамаркет не найден" });
-        return res.json({ success: true, userData: aquaMarket });
+        const aquaMarket = await verifyAquaMarketToken(req);
+        return res.json({ success: true, userData: aquaMarket, token: signAppToken(aquaMarket._id, process.env.SecretKey) });
     } catch (error) {
-        console.error("[getAquaMarketData] error:", error.message);
-        return res.status(500).json({ success: false, message: "Что-то пошло не так" });
+        return sendAppError(res, error, "getAquaMarketData");
     }
 };
 
@@ -167,8 +206,7 @@ export const getAquaMarketCouriers = async (req, res) => {
             .lean();
         return res.json({ success: true, couriers });
     } catch (error) {
-        const code = error.statusCode || 500;
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getAquaMarketCouriers");
     }
 };
 
@@ -177,69 +215,48 @@ export const getAquaMarketCouriers = async (req, res) => {
 export const releaseBottles = async (req, res) => {
     try {
         const aquaMarket = await verifyAquaMarketToken(req);
-        const { courierId, giveFull = { b12: 0, b19: 0 }, receiveEmpty = { b12: 0, b19: 0 } } = req.body;
-
-        const totalGiveFull = (giveFull.b12 || 0) + (giveFull.b19 || 0);
-        if (totalGiveFull === 0 && (receiveEmpty.b12 || 0) + (receiveEmpty.b19 || 0) === 0) {
-            return res.status(400).json({ success: false, message: "Укажите количество бутылей" });
+        const courierId = parseOptionalCourierId(req.body?.courierId);
+        const giveFull = parseBottlePair(req.body?.giveFull, "Полные");
+        const receiveEmpty = parseBottlePair(req.body?.receiveEmpty, "Пустые");
+        if (pairTotal(giveFull) + pairTotal(receiveEmpty) === 0) {
+            return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
         }
 
-        if ((giveFull.b12 || 0) > (aquaMarket.full?.b12 || 0) || (giveFull.b19 || 0) > (aquaMarket.full?.b19 || 0)) {
-            return res.status(400).json({ success: false, message: "Недостаточно полных бутылей на складе" });
-        }
+        const courier = await findCourierOrFail(courierId, "orders");
+        const stockInc = {
+            ...incFor("full", giveFull, -1),
+            ...incFor("empty", receiveEmpty, 1),
+            dispensedBottlesKol: pairTotal(giveFull),
+        };
+        const updated = await updateAquaMarketStock(
+            stockFilter(aquaMarket._id, "full", giveFull),
+            stockInc,
+            "Недостаточно полных бутылей на складе",
+        );
 
-        await AquaMarket.findByIdAndUpdate(aquaMarket._id, {
-            $inc: {
-                "full.b12": -(giveFull.b12 || 0),
-                "full.b19": -(giveFull.b19 || 0),
-                "empty.b12": (receiveEmpty.b12 || 0),
-                "empty.b19": (receiveEmpty.b19 || 0),
-                dispensedBottlesKol: (giveFull.b12 || 0) + (giveFull.b19 || 0),
-            }
-        });
-
-        if (courierId) {
-            const courier = await CourierAggregator.findById(courierId).select("orders");
-
-            const courierUpdate = {
-                $inc: {
-                    capacity12: (giveFull.b12 || 0),
-                    capacity19: (giveFull.b19 || 0),
-                }
-            };
-            if (totalGiveFull > 0) {
-                // Кладём выданные полные бутыли в FIFO-очередь курьера, чтобы при доставке
-                // клиенту их можно было привязать к этому аквамаркету и посчитать в "реализованные".
+        if (courier) {
+            const courierUpdate = { $inc: { capacity12: giveFull.b12, capacity19: giveFull.b19 } };
+            if (pairTotal(giveFull) > 0) {
+                // Выданные полные — в FIFO-очередь курьера, чтобы при доставке засчитать их этому аквамаркету как «реализованные»
                 courierUpdate.$push = {
-                    bottleQueue: {
-                        aquaMarketId: aquaMarket._id,
-                        franchiseeId: aquaMarket.franchisee,
-                        b12: giveFull.b12 || 0,
-                        b19: giveFull.b19 || 0,
-                    }
+                    bottleQueue: { aquaMarketId: aquaMarket._id, franchiseeId: aquaMarket.franchisee, b12: giveFull.b12, b19: giveFull.b19 },
                 };
             }
-
-            await applyAquaMarketStopRemoval(courier?.orders, aquaMarket._id, courierUpdate);
-
-            console.log(`[releaseBottles] aquaMarket=${aquaMarket._id} gave courier=${courierId} b12=${giveFull.b12 || 0} b19=${giveFull.b19 || 0} full bottles -> pushed to bottleQueue; received back empty b12=${receiveEmpty.b12 || 0} b19=${receiveEmpty.b19 || 0}`);
-            await CourierAggregator.findByIdAndUpdate(courierId, courierUpdate);
+            await applyAquaMarketStopRemoval(courier.orders, aquaMarket._id, courierUpdate);
+            await updateCourierOrRevert(courierId, courierUpdate, aquaMarket._id, stockInc);
         }
 
-        await AquaMarketHistory.create({
+        await recordAquaMarketHistory({
             aquaMarket: aquaMarket._id,
             actionType: "giving",
-            bottles: { b12: giveFull.b12 || 0, b19: giveFull.b19 || 0 },
-            emptyBottles: { b12: receiveEmpty.b12 || 0, b19: receiveEmpty.b19 || 0 },
-            courierAggregator: courierId || null,
+            bottles: giveFull,
+            emptyBottles: receiveEmpty,
+            courierAggregator: courierId,
         });
 
-        const updated = await AquaMarket.findById(aquaMarket._id).select("-password");
         return res.json({ success: true, userData: updated });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[releaseBottles]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "releaseBottles");
     }
 };
 
@@ -248,63 +265,46 @@ export const releaseBottles = async (req, res) => {
 export const acceptBottles = async (req, res) => {
     try {
         const aquaMarket = await verifyAquaMarketToken(req);
-        const { courierId, receiveFull = { b12: 0, b19: 0 }, receiveEmpty = { b12: 0, b19: 0 } } = req.body;
-
-        const total = (receiveFull.b12 || 0) + (receiveFull.b19 || 0) + (receiveEmpty.b12 || 0) + (receiveEmpty.b19 || 0);
-        if (total === 0) return res.status(400).json({ success: false, message: "Укажите количество бутылей" });
-
-        await AquaMarket.findByIdAndUpdate(aquaMarket._id, {
-            $inc: {
-                "full.b12": (receiveFull.b12 || 0),
-                "full.b19": (receiveFull.b19 || 0),
-                "empty.b12": (receiveEmpty.b12 || 0),
-                "empty.b19": (receiveEmpty.b19 || 0),
-            }
-        });
-
-        if (courierId) {
-            const totalReceiveFull = (receiveFull.b12 || 0) + (receiveFull.b19 || 0);
-            const courier = await CourierAggregator.findById(courierId).select("orders bottleQueue");
-
-            const courierUpdate = {
-                $inc: {
-                    capacity12: -(receiveFull.b12 || 0),
-                    capacity19: -(receiveFull.b19 || 0),
-                    emptyBottles12: -(receiveEmpty.b12 || 0),
-                    emptyBottles19: -(receiveEmpty.b19 || 0),
-                }
-            };
-
-            if (totalReceiveFull > 0) {
-                // Если курьер возвращает полные бутыли ИМЕННО тому аквамаркету, у которого их взял,
-                // они не были реализованы — убираем их из FIFO-очереди, чтобы не засчитались при доставке.
-                const refund = refundBottleQueueForMarket(courier?.bottleQueue || [], aquaMarket._id, receiveFull.b12 || 0, receiveFull.b19 || 0);
-                courierUpdate.$set = { bottleQueue: refund.newQueue };
-                if (refund.unmatchedB12 > 0 || refund.unmatchedB19 > 0) {
-                    console.warn(`[acceptBottles] aquaMarket=${aquaMarket._id} took back full bottles from courier=${courierId}, but bottleQueue has no matching entries for b12=${refund.unmatchedB12} b19=${refund.unmatchedB19} (likely bottles taken from a different aquaMarket, so realized not affected for those)`);
-                }
-            }
-
-            await applyAquaMarketStopRemoval(courier?.orders, aquaMarket._id, courierUpdate);
-
-            console.log(`[acceptBottles] aquaMarket=${aquaMarket._id} received from courier=${courierId} full b12=${receiveFull.b12 || 0} b19=${receiveFull.b19 || 0} (removed from bottleQueue if matched to this market), empty b12=${receiveEmpty.b12 || 0} b19=${receiveEmpty.b19 || 0}`);
-            await CourierAggregator.findByIdAndUpdate(courierId, courierUpdate);
+        const courierId = parseOptionalCourierId(req.body?.courierId);
+        const receiveFull = parseBottlePair(req.body?.receiveFull, "Полные");
+        const receiveEmpty = parseBottlePair(req.body?.receiveEmpty, "Пустые");
+        if (pairTotal(receiveFull) + pairTotal(receiveEmpty) === 0) {
+            return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
         }
 
-        await AquaMarketHistory.create({
+        const courier = await findCourierOrFail(courierId, "orders bottleQueue");
+        const stockInc = { ...incFor("full", receiveFull, 1), ...incFor("empty", receiveEmpty, 1) };
+        const updated = await updateAquaMarketStock({ _id: aquaMarket._id }, stockInc, "Аквамаркет не найден");
+
+        if (courier) {
+            const courierUpdate = {
+                $inc: {
+                    capacity12: -receiveFull.b12,
+                    capacity19: -receiveFull.b19,
+                    emptyBottles12: -receiveEmpty.b12,
+                    emptyBottles19: -receiveEmpty.b19,
+                },
+            };
+            if (pairTotal(receiveFull) > 0) {
+                // Полные, возвращённые тому же аквамаркету, не реализованы — убираем их из FIFO-очереди курьера
+                const refund = refundBottleQueueForMarket(courier.bottleQueue || [], aquaMarket._id, receiveFull.b12, receiveFull.b19);
+                courierUpdate.$set = { bottleQueue: refund.newQueue };
+            }
+            await applyAquaMarketStopRemoval(courier.orders, aquaMarket._id, courierUpdate);
+            await updateCourierOrRevert(courierId, courierUpdate, aquaMarket._id, stockInc);
+        }
+
+        await recordAquaMarketHistory({
             aquaMarket: aquaMarket._id,
             actionType: "receiving",
-            bottles: { b12: receiveFull.b12 || 0, b19: receiveFull.b19 || 0 },
-            emptyBottles: { b12: receiveEmpty.b12 || 0, b19: receiveEmpty.b19 || 0 },
-            courierAggregator: courierId || null,
+            bottles: receiveFull,
+            emptyBottles: receiveEmpty,
+            courierAggregator: courierId,
         });
 
-        const updated = await AquaMarket.findById(aquaMarket._id).select("-password");
         return res.json({ success: true, userData: updated });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[acceptBottles]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "acceptBottles");
     }
 };
 
@@ -313,13 +313,12 @@ export const acceptBottles = async (req, res) => {
 export const createPickupQr = async (req, res) => {
     try {
         const aquaMarket = await verifyAquaMarketToken(req);
-        const { amount } = req.body;
-
-        if (!amount || Number(amount) <= 0) {
+        const amount = parsePickupAmount(req.body?.amount);
+        if (amount <= 0) {
             return res.status(400).json({ success: false, message: "Укажите сумму оплаты" });
         }
 
-        const { status, data } = await apipayCreateQrInvoice({ amount: Number(amount) });
+        const { status, data } = await apipayCreateQrInvoice({ amount });
 
         if (status < 200 || status >= 300) {
             return res.status(502).json({ success: false, message: data?.message || "Ошибка при создании QR-счёта" });
@@ -327,6 +326,7 @@ export const createPickupQr = async (req, res) => {
 
         await ApiPayInvoice.create({
             apipayInvoiceId: data.id,
+            aquaMarket: aquaMarket._id,
             amount: Number(data.amount ?? amount),
             status: data.status || "pending",
             kaspiInvoiceId: data.kaspi_invoice_id || null,
@@ -344,9 +344,7 @@ export const createPickupQr = async (req, res) => {
             amount: Number(data.amount ?? amount),
         });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[createPickupQr]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "createPickupQr");
     }
 };
 
@@ -364,51 +362,78 @@ export const checkPickupQr = async (req, res) => {
         const paid = data?.status === "paid" || data?.status === "completed";
         return res.json({ success: true, paid, status: data?.status });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[checkPickupQr]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "checkPickupQr");
     }
 };
+
+/**
+ * Kaspi: сумма берётся из нашего счёта (не из запроса), счёт должен принадлежать этому аквамаркету,
+ * быть оплачен по данным ApiPay и использоваться один раз (pickupApplied).
+ * Наличные: сумму вводит сотрудник — проверить её нечем, только формат.
+ */
+const claimPaidPickupInvoice = async (aquaMarketId, rawInvoiceId) => {
+    const apipayInvoiceId = Number(rawInvoiceId);
+    if (!Number.isInteger(apipayInvoiceId) || apipayInvoiceId <= 0) throw httpError(400, "Не указан счёт Kaspi");
+
+    const invoice = await ApiPayInvoice.findOne({ apipayInvoiceId, aquaMarket: aquaMarketId }).lean();
+    if (!invoice) throw httpError(404, "Счёт Kaspi не найден");
+    if (invoice.pickupApplied) throw httpError(409, "Этот счёт уже использован");
+
+    const { status, data } = await apipayGetInvoice(apipayInvoiceId);
+    if (status < 200 || status >= 300) throw httpError(502, "Не удалось проверить оплату");
+    if (!isInvoicePaid(data?.status)) throw httpError(400, "Оплата по Kaspi ещё не поступила");
+
+    const claimed = await ApiPayInvoice.findOneAndUpdate(
+        { _id: invoice._id, pickupApplied: { $ne: true } },
+        { $set: { pickupApplied: true, status: data.status, paidAt: invoice.paidAt || new Date() } },
+        { new: true },
+    ).lean();
+    if (!claimed) throw httpError(409, "Этот счёт уже использован");
+    return claimed;
+};
+
+const releasePickupInvoice = (invoiceId) =>
+    ApiPayInvoice.updateOne({ _id: invoiceId }, { $set: { pickupApplied: false } })
+        .catch((error) => console.error(`[completePickup] НЕ удалось освободить счёт ${invoiceId}`, error));
 
 export const completePickup = async (req, res) => {
     try {
         const aquaMarket = await verifyAquaMarketToken(req);
-        const {
-            giveFull = { b12: 0, b19: 0 },
-            receiveEmpty = { b12: 0, b19: 0 },
-            amount = 0,
-            paymentType = "cash",
-        } = req.body;
-
-        if ((giveFull.b12 || 0) > (aquaMarket.full?.b12 || 0) || (giveFull.b19 || 0) > (aquaMarket.full?.b19 || 0)) {
-            return res.status(400).json({ success: false, message: "Недостаточно полных бутылей на складе" });
+        const giveFull = parseBottlePair(req.body?.giveFull, "Полные");
+        const receiveEmpty = parseBottlePair(req.body?.receiveEmpty, "Пустые");
+        const paymentType = parsePaymentType(req.body?.paymentType);
+        if (pairTotal(giveFull) + pairTotal(receiveEmpty) === 0) {
+            return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
         }
 
-        await AquaMarket.findByIdAndUpdate(aquaMarket._id, {
-            $inc: {
-                "full.b12": -(giveFull.b12 || 0),
-                "full.b19": -(giveFull.b19 || 0),
-                "empty.b12": (receiveEmpty.b12 || 0),
-                "empty.b19": (receiveEmpty.b19 || 0),
-                dispensedBottlesKol: (giveFull.b12 || 0) + (giveFull.b19 || 0),
-            }
-        });
+        const invoice = paymentType === "kaspi" ? await claimPaidPickupInvoice(aquaMarket._id, req.body?.invoiceId) : null;
+        const amount = invoice ? invoice.amount : parsePickupAmount(req.body?.amount);
 
-        await AquaMarketHistory.create({
+        const stockInc = {
+            ...incFor("full", giveFull, -1),
+            ...incFor("empty", receiveEmpty, 1),
+            dispensedBottlesKol: pairTotal(giveFull),
+        };
+        let updated;
+        try {
+            updated = await updateAquaMarketStock(stockFilter(aquaMarket._id, "full", giveFull), stockInc, "Недостаточно полных бутылей на складе");
+        } catch (error) {
+            if (invoice) await releasePickupInvoice(invoice._id);
+            throw error;
+        }
+
+        await recordAquaMarketHistory({
             aquaMarket: aquaMarket._id,
             actionType: "pickup",
-            bottles: { b12: giveFull.b12 || 0, b19: giveFull.b19 || 0 },
-            emptyBottles: { b12: receiveEmpty.b12 || 0, b19: receiveEmpty.b19 || 0 },
-            amount: Number(amount),
+            bottles: giveFull,
+            emptyBottles: receiveEmpty,
+            amount,
             paymentType,
         });
 
-        const updated = await AquaMarket.findById(aquaMarket._id).select("-password");
-        return res.json({ success: true, userData: updated });
+        return res.json({ success: true, userData: updated, amount });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[completePickup]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "completePickup");
     }
 };
 
@@ -442,9 +467,7 @@ export const getAquaMarketAnalytics = async (req, res) => {
             bottlesDispensedToday,
         });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[getAquaMarketAnalytics]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getAquaMarketAnalytics");
     }
 };
 
@@ -453,7 +476,7 @@ export const getAquaMarketBottleHistory = async (req, res) => {
         const aquaMarket = await verifyAquaMarketToken(req);
         const { from, to } = req.query;
 
-        const query = { aquaMarket: aquaMarket._id };
+        const query = { aquaMarket: aquaMarket._id, actionType: { $ne: REALIZED_ACTION } };
         if (from || to) {
             query.createdAt = {};
             if (from) query.createdAt.$gte = new Date(from);
@@ -480,9 +503,7 @@ export const getAquaMarketBottleHistory = async (req, res) => {
 
         return res.json({ success: true, total, chartData, history });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[getAquaMarketBottleHistory]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getAquaMarketBottleHistory");
     }
 };
 
@@ -539,9 +560,7 @@ export const getFranchiseeMainData = async (req, res) => {
             },
         });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[getFranchiseeMainData]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getFranchiseeMainData");
     }
 };
 
@@ -552,7 +571,7 @@ export const getFranchiseeAnalytics = async (req, res) => {
         const ids = aquaMarkets.map(am => am._id);
 
         const { from, to } = req.query;
-        const query = { aquaMarket: { $in: ids } };
+        const query = { aquaMarket: { $in: ids }, actionType: { $ne: REALIZED_ACTION } };
         if (from || to) {
             query.createdAt = {};
             if (from) query.createdAt.$gte = new Date(from);
@@ -582,78 +601,86 @@ export const getFranchiseeAnalytics = async (req, res) => {
 
         return res.json({ success: true, todayEarnings, todayCash, bottlesDispensed, chartData });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[getFranchiseeAnalytics]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getFranchiseeAnalytics");
     }
 };
 
 // ─── Franchisee — AquaMarket Action ─────────────────────────────────────────
 
+/** Списание со склада франчайзи → в аквамаркет; при сбое у аквамаркета склад франчайзи возвращается */
+async function moveFromFranchisee(userId, aquaMarketId, ownedMarket, flow, bottles) {
+    const userInc = incFor(flow.userField, bottles, -1);
+    const user = await User.findOneAndUpdate(stockFilter(userId, flow.userField, bottles), { $inc: userInc }, { new: true }).select("-password");
+    if (!user) throw httpError(400, flow.shortageMessage);
+    try {
+        const aquaMarket = await AquaMarket.findOneAndUpdate({ _id: aquaMarketId, ...ownedMarket }, { $inc: incFor(flow.marketField, bottles, 1) }, { new: true }).select("-password");
+        if (!aquaMarket) throw httpError(404, "Аквамаркет не найден или не принадлежит вам");
+        return { user, aquaMarket };
+    } catch (error) {
+        await User.updateOne({ _id: userId }, { $inc: negateInc(userInc) });
+        throw error;
+    }
+}
+
+/** Списание из аквамаркета → франчайзи; при сбое у франчайзи аквамаркет возвращается */
+async function moveFromAquaMarket(userId, aquaMarketId, ownedMarket, flow, bottles) {
+    const marketInc = incFor(flow.marketField, bottles, -1);
+    const aquaMarket = await updateAquaMarketStock(stockFilter(aquaMarketId, flow.marketField, bottles, ownedMarket), marketInc, flow.shortageMessage);
+    try {
+        const user = await User.findOneAndUpdate({ _id: userId }, { $inc: incFor(flow.userField, bottles, 1) }, { new: true }).select("-password");
+        return { user, aquaMarket };
+    } catch (error) {
+        await revertAquaMarketStock(aquaMarketId, marketInc);
+        throw error;
+    }
+}
+
+/** fill — пополнить аквамаркет полными; takeEmpty / takeFull — забрать из него пустые / полные */
 export const franchiseeAquaMarketAction = async (req, res) => {
     try {
         const user = await verifyFranchiseeToken(req);
-        const { aquaMarketId, actionType, bottles } = req.body;
+        const { aquaMarketId, actionType } = req.body || {};
+        const flow = franchiseeActionFlow(actionType);
+        if (typeof aquaMarketId !== "string" || !/^[a-f\d]{24}$/i.test(aquaMarketId)) {
+            return res.status(400).json({ success: false, message: "Неверный аквамаркет" });
+        }
+        const bottles = parseBottlePair(req.body?.bottles, "Бутыли");
+        if (pairTotal(bottles) === 0) return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
 
-        const aquaMarket = await AquaMarket.findOne({ _id: aquaMarketId, franchisee: user._id });
-        if (!aquaMarket) {
+        const ownedMarket = { franchisee: user._id };
+        if (!(await AquaMarket.exists({ _id: aquaMarketId, ...ownedMarket }))) {
             return res.status(404).json({ success: false, message: "Аквамаркет не найден или не принадлежит вам" });
         }
 
-        const b12 = Number(bottles?.b12 || 0);
-        const b19 = Number(bottles?.b19 || 0);
+        const move = flow.source === "user" ? moveFromFranchisee : moveFromAquaMarket;
+        const { user: updatedUser, aquaMarket: updatedAquaMarket } = await move(user._id, aquaMarketId, ownedMarket, flow, bottles);
 
-        if (b12 === 0 && b19 === 0) {
-            return res.status(400).json({ success: false, message: "Укажите количество бутылей" });
-        }
+        await recordAquaMarketHistory({
+            aquaMarket: aquaMarketId,
+            actionType: flow.historyAction,
+            bottles,
+            franchisee: user._id,
+        });
 
-        if (actionType === "fill") {
-            if (b12 > (user.fullBottles?.b12 || 0) || b19 > (user.fullBottles?.b19 || 0)) {
-                return res.status(400).json({ success: false, message: "Недостаточно полных бутылей на складе" });
-            }
-            await User.findByIdAndUpdate(user._id, {
-                $inc: { "fullBottles.b12": -b12, "fullBottles.b19": -b19 }
-            });
-            await AquaMarket.findByIdAndUpdate(aquaMarketId, {
-                $inc: { "full.b12": b12, "full.b19": b19 }
-            });
-            await AquaMarketHistory.create({
-                aquaMarket: aquaMarketId,
-                actionType: "franchiseeFill",
-                bottles: { b12, b19 },
-                franchisee: user._id,
-            });
-        } else if (actionType === "takeEmpty") {
-            if (b12 > (aquaMarket.empty?.b12 || 0) || b19 > (aquaMarket.empty?.b19 || 0)) {
-                return res.status(400).json({ success: false, message: "Недостаточно пустых бутылей в аквамаркете" });
-            }
-            await AquaMarket.findByIdAndUpdate(aquaMarketId, {
-                $inc: { "empty.b12": -b12, "empty.b19": -b19 }
-            });
-            await User.findByIdAndUpdate(user._id, {
-                $inc: { "emptyBottles.b12": b12, "emptyBottles.b19": b19 }
-            });
-            await AquaMarketHistory.create({
-                aquaMarket: aquaMarketId,
-                actionType: "franchiseeEmptyPickup",
-                bottles: { b12, b19 },
-                franchisee: user._id,
-            });
-        } else {
-            return res.status(400).json({ success: false, message: "Неверный тип действия" });
-        }
-
-        const updatedUser = await User.findById(user._id).select("-password");
-        const updatedAquaMarket = await AquaMarket.findById(aquaMarketId).select("-password");
         return res.json({ success: true, userData: updatedUser, aquaMarket: updatedAquaMarket });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[franchiseeAquaMarketAction]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "franchiseeAquaMarketAction");
     }
 };
 
 // ─── Franchisee — AquaMarket History ─────────────────────────────────────────
+
+/** Отчёт по бутылям за период для самого франчайзи (тот же, что в CRM, но только его строка) */
+export const getFranchiseeBottleReportMobile = async (req, res) => {
+    try {
+        const user = await verifyFranchiseeToken(req);
+        const range = parseReportRange(req.query.from, req.query.to);
+        const report = await loadBottleReport({ range, franchiseeId: user._id });
+        return res.json({ success: true, report: report.franchisees[0] ?? null });
+    } catch (error) {
+        return sendAppError(res, error, "getFranchiseeBottleReportMobile");
+    }
+};
 
 export const getFranchiseeAquaMarketHistory = async (req, res) => {
     try {
@@ -665,7 +692,7 @@ export const getFranchiseeAquaMarketHistory = async (req, res) => {
 
         const query = {
             aquaMarket: { $in: ids },
-            actionType: { $in: ["franchiseeFill", "franchiseeEmptyPickup"] },
+            actionType: { $in: ["franchiseeFill", "franchiseeEmptyPickup", "franchiseeFullPickup"] },
         };
         if (from || to) {
             query.createdAt = {};
@@ -680,9 +707,7 @@ export const getFranchiseeAquaMarketHistory = async (req, res) => {
 
         return res.json({ success: true, history });
     } catch (error) {
-        const code = error.statusCode || 500;
-        console.error("[getFranchiseeAquaMarketHistory]", error.message);
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "getFranchiseeAquaMarketHistory");
     }
 };
 
@@ -698,7 +723,6 @@ export const toggleAquaMarketOnline = async (req, res) => {
         ).select("-password");
         return res.json({ success: true, userData: updated });
     } catch (error) {
-        const code = error.statusCode || 500;
-        return res.status(code).json({ success: false, message: error.message || "Что-то пошло не так" });
+        return sendAppError(res, error, "toggleAquaMarketOnline");
     }
 };

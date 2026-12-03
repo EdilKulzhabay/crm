@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { REALIZED_ACTION } from "../utils/realizedBottles.js";
 
 const AquaMarketHistoryScheme = new mongoose.Schema(
     {
@@ -8,7 +9,7 @@ const AquaMarketHistoryScheme = new mongoose.Schema(
         },
         actionType: {
             type: String,
-            enum: ["giving", "receiving", "fill", "pickup", "franchiseeFill", "franchiseeEmptyPickup"]
+            enum: ["giving", "receiving", "fill", "pickup", "franchiseeFill", "franchiseeEmptyPickup", "franchiseeFullPickup", REALIZED_ACTION]
         },
         franchisee: {
             type: mongoose.Schema.Types.ObjectId,
@@ -27,6 +28,12 @@ const AquaMarketHistoryScheme = new mongoose.Schema(
             type: mongoose.Schema.Types.ObjectId,
             ref: "CourierAggregator"
         },
+        // Для "realized": заказ, который закрыл курьер
+        order: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Order",
+            default: null
+        },
         amount: { type: Number, default: 0 },
         paymentType: { type: String, enum: ["kaspi", "cash", null], default: null }
     },
@@ -37,5 +44,7 @@ const AquaMarketHistoryScheme = new mongoose.Schema(
 
 // Аналитика по периоду и типу действия (выдача курьерам, самовывоз)
 AquaMarketHistoryScheme.index({ actionType: 1, createdAt: 1 })
+// История и подсказка по реализованным для аквамаркетов франчайзи за период
+AquaMarketHistoryScheme.index({ aquaMarket: 1, actionType: 1, createdAt: 1 })
 
 export default mongoose.model("AquaMarketHistory", AquaMarketHistoryScheme)

@@ -390,12 +390,11 @@ export const getMainPageInfoSA = async (req, res) => {
                     totalBottles: {
                         $sum: {
                             $cond: [
-                                { $eq: ["$type", false] },
+                                { $eq: ["$operation", "give"] },
                                 {
                                     $add: [
-                                        { $cond: [{ $ne: ["$data.b121kol", 9999] }, { $ifNull: ["$data.b121kol", 0] }, 0] },
-                                        { $ifNull: ["$data.b191kol", 0] },
-                                        { $ifNull: ["$data.b197kol", 0] }
+                                        { $ifNull: ["$data.b12kol", 0] },
+                                        { $ifNull: ["$data.b19kol", 0] }
                                     ]
                                 },
                                 0
@@ -414,9 +413,8 @@ export const getMainPageInfoSA = async (req, res) => {
                     balance: {
                         $sum: {
                             $add: [
-                                { $cond: [{ $ne: ["$b121kol", 9999] }, { $ifNull: ["$b121kol", 0] }, 0] },
-                                { $ifNull: ["$b191kol", 0] },
-                                { $ifNull: ["$b197kol", 0] }
+                                { $ifNull: ["$b12kol", 0] },
+                                { $ifNull: ["$b19kol", 0] }
                             ]
                         }
                     }
