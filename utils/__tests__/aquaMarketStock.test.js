@@ -1,7 +1,10 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+    describeTakeShortage,
     franchiseeActionFlow,
+    parseTakeBottles,
+    takeStockFilter,
     incFor,
     isInvoicePaid,
     pairTotal,
@@ -133,18 +136,60 @@ describe("franchiseeActionFlow", () => {
         assert.equal(flow.historyAction, "franchiseeEmptyPickup");
     });
 
-    test("takeFull moves market full bottles to the franchisee", () => {
-        const flow = franchiseeActionFlow("takeFull");
-        assert.equal(flow.source, "market");
-        assert.equal(flow.marketField, "full");
-        assert.equal(flow.userField, "fullBottles");
-        assert.equal(flow.historyAction, "franchiseeFullPickup");
-        assert.match(flow.shortageMessage, /полных/);
+    test("takeFull is not a separate action any more (use take)", () => {
+        assert.throws(() => franchiseeActionFlow("takeFull"), isInputError);
     });
 
     test("unknown and inherited actions are rejected", () => {
         assert.throws(() => franchiseeActionFlow("steal"), isInputError);
         assert.throws(() => franchiseeActionFlow("toString"), isInputError);
         assert.throws(() => franchiseeActionFlow(undefined), isInputError);
+    });
+});
+
+describe("parseTakeBottles", () => {
+    test("full and empty are parsed together", () => {
+        assert.deepEqual(parseTakeBottles({ full: { b19: 2 }, empty: { b12: 1, b19: "3" } }), {
+            full: { b12: 0, b19: 2 },
+            empty: { b12: 1, b19: 3 },
+        });
+    });
+
+    test("only one kind is enough", () => {
+        assert.deepEqual(parseTakeBottles({ empty: { b19: 4 } }).full, { b12: 0, b19: 0 });
+    });
+
+    test("nothing to take, negative or malformed counts are rejected", () => {
+        assert.throws(() => parseTakeBottles({}), isInputError);
+        assert.throws(() => parseTakeBottles({ full: { b19: 0 }, empty: { b12: 0 } }), isInputError);
+        assert.throws(() => parseTakeBottles({ full: { b19: -1 } }), isInputError);
+        assert.throws(() => parseTakeBottles({ empty: "5" }), isInputError);
+    });
+});
+
+describe("takeStockFilter", () => {
+    test("checks full and empty stock in one filter and keeps ownership", () => {
+        assert.deepEqual(
+            takeStockFilter("am1", { full: { b12: 0, b19: 2 }, empty: { b12: 1, b19: 0 } }, { franchisee: "fr1" }),
+            { _id: "am1", franchisee: "fr1", "full.b19": { $gte: 2 }, "empty.b12": { $gte: 1 } },
+        );
+    });
+});
+
+describe("describeTakeShortage", () => {
+    const take = { full: { b12: 0, b19: 5 }, empty: { b12: 0, b19: 2 } };
+
+    test("names what is missing with what is available", () => {
+        const market = { full: { b12: 0, b19: 3 }, empty: { b12: 0, b19: 1 } };
+        assert.equal(
+            describeTakeShortage(market, take),
+            "Недостаточно в аквамаркете: полных 18,9 л — есть 3, пустых 18,9 л — есть 1",
+        );
+    });
+
+    test("falls back to a generic message when stock looks enough (changed meanwhile)", () => {
+        const market = { full: { b12: 0, b19: 9 }, empty: { b12: 0, b19: 9 } };
+        assert.equal(describeTakeShortage(market, take), "Недостаточно бутылей в аквамаркете");
+        assert.equal(describeTakeShortage(null, take), "Недостаточно бутылей в аквамаркете");
     });
 });

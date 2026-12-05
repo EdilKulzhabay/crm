@@ -78,7 +78,8 @@ export const incFor = (field, pair, sign) => ({
 export const isInvoicePaid = (status) => status === "paid" || status === "completed";
 
 /**
- * Обмен бутылями между франчайзи и его аквамаркетом (приложение Franchisee).
+ * Обмен бутылями между франчайзи и его аквамаркетом (приложение Franchisee): fill и takeEmpty
+ * (takeEmpty оставлен для старых сборок; новые забирают полные и пустые разом — см. parseTakeBottles).
  * source — откуда списываем атомарно с проверкой остатка ($gte); получателю добавляем,
  * при сбое списание откатывается.
  */
@@ -91,10 +92,6 @@ const FRANCHISEE_ACTION_FLOWS = Object.freeze({
         source: "market", userField: "emptyBottles", marketField: "empty",
         historyAction: "franchiseeEmptyPickup", shortageMessage: "Недостаточно пустых бутылей в аквамаркете",
     }),
-    takeFull: Object.freeze({
-        source: "market", userField: "fullBottles", marketField: "full",
-        historyAction: "franchiseeFullPickup", shortageMessage: "Недостаточно полных бутылей в аквамаркете",
-    }),
 });
 
 /** @returns {{source: "user"|"market", userField: string, marketField: string, historyAction: string, shortageMessage: string}} */
@@ -103,4 +100,34 @@ export function franchiseeActionFlow(actionType) {
         throw new BottleInputError("Неверный тип действия");
     }
     return { ...FRANCHISEE_ACTION_FLOWS[actionType] };
+}
+
+/**
+ * «Забрать» из аквамаркета полные и пустые одной операцией.
+ * @returns {{ full: {b12: number, b19: number}, empty: {b12: number, b19: number} }}
+ */
+export function parseTakeBottles(body) {
+    const full = parseBottlePair(body?.full, "Полные");
+    const empty = parseBottlePair(body?.empty, "Пустые");
+    if (pairTotal(full) + pairTotal(empty) === 0) throw new BottleInputError("Укажите количество бутылей");
+    return { full, empty };
+}
+
+/** Один фильтр на оба остатка: списание пройдёт целиком или не пройдёт вовсе */
+export function takeStockFilter(id, { full, empty }, extra = {}) {
+    return { ...stockFilter(id, "full", full, extra), ...stockFilter(id, "empty", empty) };
+}
+
+const SIZE_LABELS = Object.freeze({ b12: "12,5 л", b19: "18,9 л" });
+const GENERIC_SHORTAGE = "Недостаточно бутылей в аквамаркете";
+
+/** Сообщение о нехватке по текущим остаткам аквамаркета (читаются после отказа списания) */
+export function describeTakeShortage(market, { full, empty }) {
+    if (!market) return GENERIC_SHORTAGE;
+    const parts = [["полных", "full", full], ["пустых", "empty", empty]].flatMap(([label, field, pair]) =>
+        BOTTLE_SIZES
+            .filter((size) => pair[size] > (market[field]?.[size] ?? 0))
+            .map((size) => `${label} ${SIZE_LABELS[size]} — есть ${market[field]?.[size] ?? 0}`),
+    );
+    return parts.length > 0 ? `Недостаточно в аквамаркете: ${parts.join(", ")}` : GENERIC_SHORTAGE;
 }

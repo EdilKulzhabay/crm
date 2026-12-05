@@ -10,7 +10,7 @@ import { parseReportRange } from "../utils/bottleReport.js";
 import { loadBottleReport } from "../utils/bottleReportLoader.js";
 import { APP_AUTH_CODES, authenticateAppRequest, signAppToken, toAuthErrorResponse } from "../utils/franchiseeAppAuth.js";
 import { FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
-import { franchiseeActionFlow, incFor, isInvoicePaid, pairTotal, parseBottlePair, parseOptionalCourierId, parsePaymentType, parsePickupAmount, stockFilter } from "../utils/aquaMarketStock.js";
+import { describeTakeShortage, franchiseeActionFlow, incFor, isInvoicePaid, pairTotal, parseBottlePair, parseOptionalCourierId, parsePaymentType, parsePickupAmount, parseTakeBottles, stockFilter, takeStockFilter } from "../utils/aquaMarketStock.js";
 import { createQrInvoice as apipayCreateQrInvoice, getInvoice as apipayGetInvoice } from "../utils/apipay.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -635,34 +635,70 @@ async function moveFromAquaMarket(userId, aquaMarketId, ownedMarket, flow, bottl
     }
 }
 
-/** fill — пополнить аквамаркет полными; takeEmpty / takeFull — забрать из него пустые / полные */
+/**
+ * «Забрать»: полные и пустые списываются из аквамаркета одним атомарным запросом (всё или ничего),
+ * затем добавляются франчайзи; при сбое у франчайзи аквамаркет возвращается.
+ */
+async function takeFromAquaMarket(userId, aquaMarketId, ownedMarket, take) {
+    const marketInc = { ...incFor("full", take.full, -1), ...incFor("empty", take.empty, -1) };
+    const aquaMarket = await AquaMarket.findOneAndUpdate(takeStockFilter(aquaMarketId, take, ownedMarket), { $inc: marketInc }, { new: true }).select("-password");
+    if (!aquaMarket) {
+        const current = await AquaMarket.findById(aquaMarketId).select("full empty").lean();
+        throw httpError(400, describeTakeShortage(current, take));
+    }
+    try {
+        const userInc = { ...incFor("fullBottles", take.full, 1), ...incFor("emptyBottles", take.empty, 1) };
+        const user = await User.findOneAndUpdate({ _id: userId }, { $inc: userInc }, { new: true }).select("-password");
+        return { user, aquaMarket };
+    } catch (error) {
+        await revertAquaMarketStock(aquaMarketId, marketInc);
+        throw error;
+    }
+}
+
+const TAKE_ACTION = "take";
+
+/** Выполняет действие и возвращает записи для истории аквамаркета */
+async function runFranchiseeAction(userId, aquaMarketId, ownedMarket, body) {
+    if (body.actionType === TAKE_ACTION) {
+        const take = parseTakeBottles(body);
+        const result = await takeFromAquaMarket(userId, aquaMarketId, ownedMarket, take);
+        const history = [["franchiseeFullPickup", take.full], ["franchiseeEmptyPickup", take.empty]]
+            .filter(([, bottles]) => pairTotal(bottles) > 0)
+            .map(([actionType, bottles]) => ({ actionType, bottles }));
+        return { ...result, history };
+    }
+    const flow = franchiseeActionFlow(body.actionType);
+    const bottles = parseBottlePair(body.bottles, "Бутыли");
+    if (pairTotal(bottles) === 0) throw httpError(400, NO_BOTTLES_MESSAGE);
+    const move = flow.source === "user" ? moveFromFranchisee : moveFromAquaMarket;
+    const result = await move(userId, aquaMarketId, ownedMarket, flow, bottles);
+    return { ...result, history: [{ actionType: flow.historyAction, bottles }] };
+}
+
+/**
+ * fill — пополнить аквамаркет полными ({bottles});
+ * take — забрать полные и пустые разом ({full, empty});
+ * takeEmpty — забрать пустые ({bottles}), оставлен для старых сборок приложения.
+ */
 export const franchiseeAquaMarketAction = async (req, res) => {
     try {
         const user = await verifyFranchiseeToken(req);
-        const { aquaMarketId, actionType } = req.body || {};
-        const flow = franchiseeActionFlow(actionType);
-        if (typeof aquaMarketId !== "string" || !/^[a-f\d]{24}$/i.test(aquaMarketId)) {
+        const body = req.body || {};
+        if (typeof body.aquaMarketId !== "string" || !/^[a-f\d]{24}$/i.test(body.aquaMarketId)) {
             return res.status(400).json({ success: false, message: "Неверный аквамаркет" });
         }
-        const bottles = parseBottlePair(req.body?.bottles, "Бутыли");
-        if (pairTotal(bottles) === 0) return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
-
         const ownedMarket = { franchisee: user._id };
-        if (!(await AquaMarket.exists({ _id: aquaMarketId, ...ownedMarket }))) {
+        if (!(await AquaMarket.exists({ _id: body.aquaMarketId, ...ownedMarket }))) {
             return res.status(404).json({ success: false, message: "Аквамаркет не найден или не принадлежит вам" });
         }
 
-        const move = flow.source === "user" ? moveFromFranchisee : moveFromAquaMarket;
-        const { user: updatedUser, aquaMarket: updatedAquaMarket } = await move(user._id, aquaMarketId, ownedMarket, flow, bottles);
+        const { user: updatedUser, aquaMarket, history } = await runFranchiseeAction(user._id, body.aquaMarketId, ownedMarket, body);
+        for (const entry of history) {
+            await recordAquaMarketHistory({ aquaMarket: body.aquaMarketId, franchisee: user._id, ...entry });
+        }
 
-        await recordAquaMarketHistory({
-            aquaMarket: aquaMarketId,
-            actionType: flow.historyAction,
-            bottles,
-            franchisee: user._id,
-        });
-
-        return res.json({ success: true, userData: updatedUser, aquaMarket: updatedAquaMarket });
+        return res.json({ success: true, userData: updatedUser, aquaMarket });
     } catch (error) {
         return sendAppError(res, error, "franchiseeAquaMarketAction");
     }

@@ -284,5 +284,8 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - По аквамаркету (AquaMarketHistory): курьерам отдано, пустые от курьеров (при выдаче + при приёме), курьеры вернули полных, реализовано, самовывоз (бутыли, сумма, количество), пополнено (`franchiseeFill` + `fill` из CRM), франчайзи забрал пустых; остатки — полные, пустые, реализовано всего.
 
 ## Франчайзи ↔ аквамаркет (этап 5)
-- `POST /franchiseeAquaMarketAction {aquaMarketId, actionType, bottles}` (токен франчайзи, только свой аквамаркет). Действия описаны в `utils/aquaMarketStock.js` → `franchiseeActionFlow`: `fill` (полные франчайзи → аквамаркет, история `franchiseeFill`), `takeEmpty` (пустые аквамаркета → франчайзи, `franchiseeEmptyPickup`), `takeFull` (полные аквамаркета → франчайзи, `franchiseeFullPickup`).
-- Источник списывается атомарно с проверкой остатка, получателю добавляется; при сбое списание откатывается. Новое действие — добавить запись в `FRANCHISEE_ACTION_FLOWS`, enum `AquaMarketHistory.actionType` и `MARKET_ACTIONS` в `utils/bottleReport.js`.
+- `POST /franchiseeAquaMarketAction` (токен франчайзи, только свой аквамаркет):
+  - `fill {bottles}` — полные франчайзи → аквамаркет (история `franchiseeFill`);
+  - `take {full, empty}` — забрать полные и пустые разом: оба остатка проверяются и списываются одним `findOneAndUpdate` (`takeStockFilter`), при нехватке не списывается ничего, сообщение — `describeTakeShortage`; в историю пишутся `franchiseeFullPickup` и/или `franchiseeEmptyPickup`;
+  - `takeEmpty {bottles}` — только для старых сборок приложения.
+- Действия с `{bottles}` описаны в `franchiseeActionFlow` (`utils/aquaMarketStock.js`). Получателю бутыли добавляются после списания; при сбое списание откатывается.
