@@ -55,6 +55,15 @@ export class BottleInputError extends Error {
     }
 }
 
+/** Данные устарели (например, лимит изменился, пока страница была открыта) */
+export class BottleConflictError extends BottleInputError {
+    constructor(message) {
+        super(message);
+        this.name = "BottleConflictError";
+        this.statusCode = 409;
+    }
+}
+
 function toInteger(value) {
     if (value === undefined || value === null || value === "") return 0;
     const number = typeof value === "string" ? Number(value.trim()) : value;
@@ -91,6 +100,37 @@ export function parseBottleCounts(data) {
 /** Корректировка лимита: целые со знаком, хотя бы одно ≠ 0 */
 export function parseAdjustmentCounts(data) {
     return parseCounts(data, { allowNegative: true });
+}
+
+/**
+ * Итоговое значение лимита «доступно к получению»: целые со знаком (лимит бывает отрицательным), 0 допустим.
+ * @param {unknown} data — { b12kol, b19kol }
+ * @param {string} label — для сообщения об ошибке
+ */
+export function parseLimitCounts(data, label) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new BottleInputError(`${label}: неверный формат`);
+    }
+    return Object.fromEntries(BOTTLE_KEYS.map((key) => [key, toInteger(data[key])]));
+}
+
+const SIZE_LABELS = Object.freeze({ b12kol: "12,5 л", b19kol: "18,9 л" });
+
+/**
+ * Ручная установка лимита как корректировка на разницу: target − expected (expected — что видел суперадмин).
+ * @returns {{ counts: {b12kol: number, b19kol: number}, comment: string }}
+ */
+export function limitChange({ expected, target }) {
+    const counts = Object.fromEntries(BOTTLE_KEYS.map((key) => [key, target[key] - expected[key]]));
+    const changed = BOTTLE_KEYS.filter((key) => counts[key] !== 0);
+    if (changed.length === 0) throw new BottleInputError("Значение не изменилось");
+    const details = changed.map((key) => `${SIZE_LABELS[key]} ${expected[key]} → ${target[key]}`).join(", ");
+    return { counts, comment: `Установлено вручную: ${details}` };
+}
+
+/** Условие «лимит не изменился»: 0 совпадает и с отсутствующим полем (франчайзи до введения лимита) */
+export function expectedLimitGuard(expected) {
+    return Object.fromEntries(BOTTLE_KEYS.map((key) => [key, expected[key] === 0 ? { $in: [0, null] } : expected[key]]));
 }
 
 /** Причина корректировки — обязательна */

@@ -16,17 +16,19 @@ const ROWS = [
 
 const inputClass = "bg-black outline-none border-b border-white border-dashed text-sm lg:text-base text-center";
 
-/** "-5" / "20" → целое; "" и "-" → 0 */
-const toSignedCount = (value) => {
+/** "-5" / "20" → целое; "" и "-" → null (поле не заполнено) */
+const toLimit = (value) => {
+    if (value === "" || value === "-") return null;
     const count = Number(value);
-    return Number.isInteger(count) ? count : 0;
+    return Number.isInteger(count) ? count : null;
 };
 
 /** Только цифры и минус в начале */
 const sanitizeSigned = (value) => value.replace(/[^\d-]/g, "").replace(/(?!^)-/g, "");
 
 /**
- * Лимит «доступно к получению» франчайзи и его ручная корректировка (±N с причиной, суперадмин).
+ * Лимит «доступно к получению» франчайзи: суперадмин вводит итоговое число, сервер пишет
+ * корректировку на разницу («было → стало»). Пустое поле — значение этого объёма не меняется.
  * @param {{ franchisee: object, onAdjusted: () => void, onMessage: (status: string, text: string) => void }} props
  */
 export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onMessage }) {
@@ -36,34 +38,38 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
     const [hintRefreshKey, setHintRefreshKey] = useState(0);
 
     const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+    const current = { b12kol: franchisee?.b12kol ?? 0, b19kol: franchisee?.b19kol ?? 0 };
+    // Подсказка «реализовано» даёт прибавку — в поле подставляется итог: текущее + реализовано
     const applyRealized = (counts, comment) => {
-        setForm({ b12kol: String(counts.b12kol), b19kol: String(counts.b19kol), comment });
+        setForm({
+            b12kol: String(current.b12kol + counts.b12kol),
+            b19kol: String(current.b19kol + counts.b19kol),
+            comment,
+        });
     };
 
-    const hasChange = ROWS.some(({ key }) => toSignedCount(form[key]) !== 0);
+    const target = Object.fromEntries(ROWS.map(({ key }) => [key, toLimit(form[key]) ?? current[key]]));
+    const hasChange = ROWS.some(({ key }) => target[key] !== current[key]);
 
     const submit = () => {
         if (isSending) return;
-        if (!form.comment.trim()) {
-            onMessage("error", "Укажите причину корректировки");
-            return;
-        }
         setIsSending(true);
-        api.post("/adjustFranchiseeBottleLimit", {
+        api.post("/setFranchiseeBottleLimit", {
             franchisee: franchisee._id,
-            data: { b12kol: toSignedCount(form.b12kol), b19kol: toSignedCount(form.b19kol) },
-            comment: form.comment,
+            expected: current,
+            target,
+            comment: form.comment.trim(),
         }, {
             headers: { "Content-Type": "application/json" },
         }).then(({ data }) => {
             if (data.success) {
-                onMessage("success", "Лимит скорректирован");
+                onMessage("success", "Лимит сохранён");
                 setForm(EMPTY_ADJUSTMENT);
                 setHintRefreshKey((key) => key + 1);
                 onAdjusted();
             }
         }).catch((e) => {
-            onMessage("error", e.response?.data?.message || "Не удалось скорректировать лимит");
+            onMessage("error", e.response?.data?.message || "Не удалось сохранить лимит");
         }).finally(() => setIsSending(false));
     };
 
@@ -76,7 +82,7 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
                 onMessage={onMessage}
             />
             <FranchiseeCompensation franchisee={franchisee} onCompensated={onAdjusted} onMessage={onMessage} />
-            <Div>Доступно к получению (корректировка +/−):</Div>
+            <Div>Доступно к получению (введите новое количество):</Div>
             {ROWS.map(({ key, label }) => (
                 <Li key={key}>
                     <div className="flex items-center flex-wrap">
@@ -91,7 +97,7 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
                                 name={key}
                                 value={form[key]}
                                 inputMode="numeric"
-                                placeholder="±"
+                                placeholder={String(current[key])}
                                 onChange={(event) => setField(key, sanitizeSigned(event.target.value))}
                             />{" "}
                             ] шт
@@ -101,7 +107,7 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
             ))}
             <Li>
                 <div className="flex items-center flex-wrap">
-                    <div>Причина:</div>
+                    <div>Причина (необязательно):</div>
                     <div>
                         {" "}[{" "}
                         <input
@@ -119,7 +125,7 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
             </Li>
             {hasChange && (
                 <Div>
-                    <MyButton click={submit}>Применить</MyButton>
+                    <MyButton click={submit}>Сохранить</MyButton>
                 </Div>
             )}
             <Li>

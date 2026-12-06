@@ -21,7 +21,12 @@ function fakeRepository({ limits = { b12kol: 0, b19kol: 50 }, failOn = null } = 
         incFranchisee: async (id, delta, guard = {}) => {
             if (failOn === "inc") throw new Error("inc failed");
             if (id !== franchisee._id) return null;
-            const isGuardMet = Object.entries(guard).every(([field, { $gte }]) => (franchisee.counters[field] || 0) >= $gte);
+            const isGuardMet = Object.entries(guard).every(([field, condition]) =>
+                typeof condition === "number"
+                    ? franchisee[field] === condition
+                    : condition.$in
+                        ? condition.$in.includes(franchisee[field] ?? null)
+                        : (franchisee.counters[field] || 0) >= condition.$gte);
             if (!isGuardMet) return null;
             applyInc(delta);
             return { _id: franchisee._id, fullName: franchisee.fullName, b12kol: franchisee.b12kol, b19kol: franchisee.b19kol };
@@ -139,6 +144,32 @@ describe("bottle ledger: compensation", () => {
             ledger.record({ operation: OPERATIONS.compensation, franchiseeId: "nope", counts: { b12kol: 0, b19kol: 1 } }),
             FranchiseeNotFoundError,
         );
+    });
+});
+
+describe("bottle ledger: expected limit guard", () => {
+    test("adjustment with a matching expected limit is applied", async () => {
+        const { state, repository } = fakeRepository({ limits: { b12kol: 0, b19kol: 10 } });
+        const ledger = createBottleLedger(repository);
+        await ledger.record({
+            operation: OPERATIONS.adjustment, franchiseeId: "f1", counts: { b12kol: 0, b19kol: 5 },
+            guard: { b19kol: 10 }, conflictMessage: "Лимит уже изменился",
+        });
+        assert.equal(state.franchisee.b19kol, 15);
+    });
+
+    test("adjustment against a stale limit is rejected with the conflict message", async () => {
+        const { state, repository } = fakeRepository({ limits: { b12kol: 0, b19kol: 12 } });
+        const ledger = createBottleLedger(repository);
+        await assert.rejects(
+            ledger.record({
+                operation: OPERATIONS.adjustment, franchiseeId: "f1", counts: { b12kol: 0, b19kol: 5 },
+                guard: { b19kol: 10 }, conflictMessage: "Лимит уже изменился",
+            }),
+            (error) => error.statusCode === 409 && error.message === "Лимит уже изменился",
+        );
+        assert.equal(state.franchisee.b19kol, 12);
+        assert.equal(state.histories.size, 0);
     });
 });
 

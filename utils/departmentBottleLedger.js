@@ -1,6 +1,6 @@
 import User from "../Models/User.js";
 import DepartmentHistory from "../Models/DepartmentHistory.js";
-import { BOTTLE_KEYS, BottleInputError, franchiseeDeltaFor, franchiseeGuardFor, invertDelta, isOverLimit } from "./departmentBottles.js";
+import { BOTTLE_KEYS, BottleConflictError, BottleInputError, franchiseeDeltaFor, franchiseeGuardFor, invertDelta, isOverLimit } from "./departmentBottles.js";
 
 // Франчайзи в CRM — пользователь с ролью "admin"
 export const FRANCHISEE_ROLE = "admin";
@@ -38,13 +38,18 @@ export function createBottleLedger(repository = defaultBottleLedgerRepository) {
          *           departmentId?: unknown, authorId?: unknown, comment?: string }} params
          * @returns {Promise<{ history: object, franchisee: { _id: unknown, fullName: string, b12kol: number, b19kol: number } }>}
          */
-        async record({ operation, franchiseeId, counts, departmentId = null, authorId = null, comment = "" }) {
+        async record({
+            operation, franchiseeId, counts, departmentId = null, authorId = null, comment = "",
+            guard: extraGuard = {}, conflictMessage = null,
+        }) {
             const delta = franchiseeDeltaFor(operation, counts);
-            const guard = franchiseeGuardFor(operation, counts);
+            // extraGuard — условия вызывающего (например, лимит не изменился с момента, как его видели)
+            const guard = { ...franchiseeGuardFor(operation, counts), ...extraGuard };
             const franchisee = await repository.incFranchisee(franchiseeId, delta, guard);
             if (!franchisee) {
                 const isGuarded = Object.keys(guard).length > 0;
                 if (isGuarded && (await repository.franchiseeExists(franchiseeId))) {
+                    if (conflictMessage) throw new BottleConflictError(conflictMessage);
                     throw new BottleInputError("Нельзя возместить больше, чем накоплено к возмещению");
                 }
                 throw new FranchiseeNotFoundError();

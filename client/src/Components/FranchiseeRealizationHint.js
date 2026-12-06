@@ -99,7 +99,7 @@ export default function FranchiseeRealizationHint({ franchiseeId, refreshKey, on
                     )}
                     {hasRealized && (
                         <Div>
-                            <MyButton click={handleApply}>Подставить реализованные в корректировку</MyButton>
+                            <MyButton click={handleApply}>Прибавить реализованные к лимиту</MyButton>
                         </Div>
                     )}
                 </>

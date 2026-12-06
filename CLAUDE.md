@@ -255,7 +255,8 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - Эндпоинты:
   - `POST /departmentAction {franchisee, data: {b12kol, b19kol}}` — активный сотрудник цеха (`requireDepartment`); `give`/`receive` по `Department.receiving`, не из запроса. Ответ `{overLimit, limitAfter}`.
   - `POST /departmentDefect {franchisee, data}` — приёмщик (`receiving: true`) или суперадмин (`requireDepartmentOrSuperAdmin`).
-  - `POST /adjustFranchiseeBottleLimit {franchisee, data (со знаком), comment}` — суперадмин. Абсолютной установки лимита нет (`/updateFranchiseeDataB` его больше не меняет).
+  - `POST /setFranchiseeBottleLimit {franchisee, expected, target, comment?}` — суперадмин вводит итоговое значение (форма в карточке франчайзи). Пишется как `adjustment` на разницу `target − expected` с причиной «Установлено вручную: было → стало». `expected` — что видел суперадмин; если лимит с тех пор изменился — 409, ничего не меняется (`expectedLimitGuard`, 0 совпадает и с отсутствующим полем).
+  - `POST /adjustFranchiseeBottleLimit {franchisee, data (со знаком), comment}` — суперадмин, ±N; из CRM больше не вызывается. `/updateFranchiseeDataB` лимит не меняет.
   - `POST /deleteDepartmentHistory {id}` — приёмщик удаляет `receive`/`defect`, выдающий — `give`, суперадмин — любые (`deletableOperationsFor`).
   - Отчёты (`/getDepartmentInfo`, `/getDepartmentInfoFranchisee`, `/getDepartmentHistory {status: all|receiving|giving|defect|adjustment}`) — суперадмин. Итоги `totalGiven/Received/Defect/AdjustmentB12/B19` (`departmentTotalsGroup`), в аналитике `totalTookAwayB12/B19`.
 - Количества: целые 0…100000, хотя бы одно > 0 (корректировка — со знаком, ≠ 0), причина до 500 символов; иначе 400.

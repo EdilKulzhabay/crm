@@ -5,6 +5,9 @@ import {
     OPERATIONS,
     parseBottleCounts,
     parseAdjustmentCounts,
+    parseLimitCounts,
+    limitChange,
+    expectedLimitGuard,
     parseComment,
     operationForDepartment,
     franchiseeDeltaFor,
@@ -198,5 +201,46 @@ describe("aggregation groups", () => {
             "totalAdjustmentB12", "totalAdjustmentB19",
             "totalCompensationB12", "totalCompensationB19",
         ]);
+    });
+});
+
+describe("parseLimitCounts", () => {
+    test("absolute limit: integers, zero and negative allowed, empty is zero", () => {
+        assert.deepEqual(parseLimitCounts({ b12kol: "0", b19kol: -4 }, "Лимит"), { b12kol: 0, b19kol: -4 });
+        assert.deepEqual(parseLimitCounts({ b19kol: "" }, "Лимит"), { b12kol: 0, b19kol: 0 });
+    });
+
+    test("rejects fractions, text, huge numbers and non-objects", () => {
+        assert.throws(() => parseLimitCounts({ b12kol: 1.5 }, "Лимит"), BottleInputError);
+        assert.throws(() => parseLimitCounts({ b19kol: "abc" }, "Лимит"), BottleInputError);
+        assert.throws(() => parseLimitCounts({ b19kol: 100001 }, "Лимит"), BottleInputError);
+        assert.throws(() => parseLimitCounts("5", "Лимит"), BottleInputError);
+    });
+});
+
+describe("limitChange", () => {
+    test("delta is target minus the value the user saw, with an auto comment", () => {
+        const change = limitChange({ expected: { b12kol: 0, b19kol: 10 }, target: { b12kol: 0, b19kol: 25 } });
+        assert.deepEqual(change.counts, { b12kol: 0, b19kol: 15 });
+        assert.equal(change.comment, "Установлено вручную: 18,9 л 10 → 25");
+    });
+
+    test("both sizes changed are listed in the comment", () => {
+        const change = limitChange({ expected: { b12kol: 3, b19kol: 10 }, target: { b12kol: 0, b19kol: 8 } });
+        assert.deepEqual(change.counts, { b12kol: -3, b19kol: -2 });
+        assert.equal(change.comment, "Установлено вручную: 12,5 л 3 → 0, 18,9 л 10 → 8");
+    });
+
+    test("no change is rejected", () => {
+        assert.throws(
+            () => limitChange({ expected: { b12kol: 1, b19kol: 2 }, target: { b12kol: 1, b19kol: 2 } }),
+            /не изменил/,
+        );
+    });
+});
+
+describe("expectedLimitGuard", () => {
+    test("exact match; zero also matches a missing field (old franchisees)", () => {
+        assert.deepEqual(expectedLimitGuard({ b12kol: 0, b19kol: -3 }), { b12kol: { $in: [0, null] }, b19kol: -3 });
     });
 });

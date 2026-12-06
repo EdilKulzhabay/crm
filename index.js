@@ -378,6 +378,7 @@ app.post("/deleteDepartment", checkAuth, requireSuperAdmin, DepartmentController
 app.post("/departmentAction", checkAuth, requireDepartment, DepartmentController.departmentAction)
 app.post("/departmentDefect", checkAuth, requireDepartmentOrSuperAdmin, DepartmentController.departmentDefect)
 app.post("/adjustFranchiseeBottleLimit", checkAuth, requireSuperAdmin, DepartmentController.adjustFranchiseeBottleLimit)
+app.post("/setFranchiseeBottleLimit", checkAuth, requireSuperAdmin, DepartmentController.setFranchiseeBottleLimit)
 app.post("/getFranchiseeRealizationHint", checkAuth, requireSuperAdmin, DepartmentController.getFranchiseeRealizationHint)
 app.post("/getBottleReport", checkAuth, requireSuperAdmin, DepartmentController.getBottleReport)
 app.post("/compensateFranchiseeBottles", checkAuth, requireSuperAdmin, DepartmentController.compensateFranchiseeBottles)

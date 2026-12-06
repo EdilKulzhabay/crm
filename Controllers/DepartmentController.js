@@ -11,6 +11,9 @@ import {
     OPERATIONS,
     parseBottleCounts,
     parseAdjustmentCounts,
+    parseLimitCounts,
+    limitChange,
+    expectedLimitGuard,
     parseComment,
     operationForDepartment,
     deletableOperationsFor,
@@ -276,6 +279,38 @@ export const adjustFranchiseeBottleLimit = async (req, res) => {
         return res.json({ success: true, limitAfter: history.limitAfter });
     } catch (error) {
         return sendBottleError(res, error, "adjustFranchiseeBottleLimit");
+    }
+}
+
+const LIMIT_CONFLICT_MESSAGE = "Лимит уже изменился (пока страница была открыта). Обновите страницу и введите значение заново";
+
+/**
+ * Суперадмин вводит итоговое значение «доступно к получению». В истории это корректировка на разницу
+ * (target − expected) с автоматической причиной «было → стало». expected — значение, которое видел
+ * суперадмин: если лимит за это время изменился (цех выдал/принял), запрос отклоняется с 409.
+ */
+export const setFranchiseeBottleLimit = async (req, res) => {
+    try {
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const expected = parseLimitCounts(req.body.expected, "Текущий лимит");
+        const target = parseLimitCounts(req.body.target, "Новый лимит");
+        const { counts, comment: autoComment } = limitChange({ expected, target });
+        const reason = req.body.comment ? parseComment(req.body.comment) : "";
+        const comment = reason ? `${autoComment}. ${reason}` : autoComment;
+
+        const { history } = await bottleLedger.record({
+            operation: OPERATIONS.adjustment,
+            franchiseeId,
+            counts,
+            authorId: req.userId,
+            comment,
+            guard: expectedLimitGuard(expected),
+            conflictMessage: LIMIT_CONFLICT_MESSAGE,
+        });
+
+        return res.json({ success: true, limitAfter: history.limitAfter });
+    } catch (error) {
+        return sendBottleError(res, error, "setFranchiseeBottleLimit");
     }
 }
 
