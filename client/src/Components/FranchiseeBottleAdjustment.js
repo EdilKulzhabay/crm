@@ -5,6 +5,7 @@ import Div from "./Div";
 import Info from "./Info";
 import MyButton from "./MyButton";
 import FranchiseeRealizationHint from "./FranchiseeRealizationHint";
+import FranchiseeCompensation from "./FranchiseeCompensation";
 
 const EMPTY_ADJUSTMENT = Object.freeze({ b12kol: "", b19kol: "", comment: "" });
 
@@ -74,6 +75,7 @@ export default function FranchiseeBottleAdjustment({ franchisee, onAdjusted, onM
                 onApply={applyRealized}
                 onMessage={onMessage}
             />
+            <FranchiseeCompensation franchisee={franchisee} onCompensated={onAdjusted} onMessage={onMessage} />
             <Div>Доступно к получению (корректировка +/−):</Div>
             {ROWS.map(({ key, label }) => (
                 <Li key={key}>

@@ -4,7 +4,10 @@ import CourierRestrictions from "../Models/CourierRestrictions.js";
 import Order from "../Models/Order.js";
 import AquaMarket from "../Models/AquaMarket.js";
 import AquaMarketHistory from "../Models/AquaMarketHistory.js";
+import User from "../Models/User.js";
 import { buildRealizedHistoryDocs } from "../utils/realizedBottles.js";
+import { allocateEmptyShortfall, buildShortfallHistoryDocs } from "../utils/orderEmptyBottles.js";
+import { FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
@@ -111,6 +114,26 @@ const recordRealizedHistory = async (updates, orderId, courierId) => {
         await AquaMarketHistory.insertMany(docs);
     } catch (error) {
         console.error(`[completeOrderCourierAggregator] orderId=${orderId}: не удалось записать реализованные в историю`, error);
+    }
+};
+
+/**
+ * Клиент вернул пустых меньше, чем получил полных: недостача копится у франчайзи-владельца аквамаркета
+ * (User.bottlesToCompensate) и пишется в историю. Сбой только логируется — заказ уже закрыт.
+ */
+const recordEmptyShortfall = async ({ updates, delivered, empties, orderId, courierId }) => {
+    const allocations = allocateEmptyShortfall({ updates, delivered, empties });
+    if (allocations.length === 0) return;
+    try {
+        for (const { franchiseeId, b12, b19 } of allocations) {
+            await User.updateOne(
+                { _id: franchiseeId, role: FRANCHISEE_ROLE },
+                { $inc: { "bottlesToCompensate.b12": b12, "bottlesToCompensate.b19": b19 } },
+            );
+        }
+        await AquaMarketHistory.insertMany(buildShortfallHistoryDocs({ allocations, orderId, courierId }));
+    } catch (error) {
+        console.error(`[completeOrderCourierAggregator] orderId=${orderId}: не удалось записать недостачу пустых`, error);
     }
 };
 
@@ -1013,6 +1036,13 @@ export const completeOrderCourierAggregator = async (req, res) => {
             }
         }
         await recordRealizedHistory(realizationByMarket.updates, orderId, courierId);
+        await recordEmptyShortfall({
+            updates: realizationByMarket.updates,
+            delivered: products,
+            empties: { b12: emptyb12, b19: emptyb19 },
+            orderId,
+            courierId,
+        });
 
         await logCourierIncomeChange({
             courierId,

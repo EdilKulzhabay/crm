@@ -25,6 +25,7 @@ const HISTORY_STATUS_LABELS = {
     giving: "Отдавал",
     defect: "Брак",
     adjustment: "Корректировки",
+    compensation: "Возмещения",
 };
 
 export default function DepartmentHistory() {

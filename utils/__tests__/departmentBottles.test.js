@@ -8,6 +8,7 @@ import {
     parseComment,
     operationForDepartment,
     franchiseeDeltaFor,
+    franchiseeGuardFor,
     invertDelta,
     isOverLimit,
     deletableOperationsFor,
@@ -101,8 +102,26 @@ describe("franchiseeDeltaFor", () => {
         assert.deepEqual(franchiseeDeltaFor(OPERATIONS.adjustment, { b12kol: -3, b19kol: 20 }), { b12kol: -3, b19kol: 20 });
     });
 
+    test("compensation raises the limit and pays off bottles to compensate", () => {
+        assert.deepEqual(franchiseeDeltaFor(OPERATIONS.compensation, counts), {
+            b12kol: 2, b19kol: 50, "bottlesToCompensate.b12": -2, "bottlesToCompensate.b19": -50,
+        });
+    });
+
     test("rejects an unknown operation", () => {
         assert.throws(() => franchiseeDeltaFor("steal", counts), /Неизвестная операция/);
+    });
+});
+
+describe("franchiseeGuardFor", () => {
+    test("compensation requires enough accumulated bottles for each size taken", () => {
+        assert.deepEqual(franchiseeGuardFor(OPERATIONS.compensation, { b12kol: 0, b19kol: 3 }), {
+            "bottlesToCompensate.b19": { $gte: 3 },
+        });
+    });
+
+    test("other operations have no guard (give may go over the limit)", () => {
+        assert.deepEqual(franchiseeGuardFor(OPERATIONS.give, { b12kol: 1, b19kol: 3 }), {});
     });
 });
 
@@ -177,6 +196,7 @@ describe("aggregation groups", () => {
             "totalReceivedB12", "totalReceivedB19",
             "totalDefectB12", "totalDefectB19",
             "totalAdjustmentB12", "totalAdjustmentB19",
+            "totalCompensationB12", "totalCompensationB19",
         ]);
     });
 });

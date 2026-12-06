@@ -127,6 +127,8 @@ export default function DepartmentInfo() {
         <Li>Брак 18,9: <Info>{stats?.totalDefectB19 || 0}</Info></Li>
         <Li>Корректировки 12,5: <Info>{stats?.totalAdjustmentB12 || 0}</Info></Li>
         <Li>Корректировки 18,9: <Info>{stats?.totalAdjustmentB19 || 0}</Info></Li>
+        <Li>Возмещено 12,5: <Info>{stats?.totalCompensationB12 || 0}</Info></Li>
+        <Li>Возмещено 18,9: <Info>{stats?.totalCompensationB19 || 0}</Info></Li>
         <Div />
         <Div>Список Франчайзи:</Div>
         <Div />

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { REALIZED_ACTION } from "../utils/realizedBottles.js";
+import { EMPTY_SHORTFALL_ACTION } from "../utils/orderEmptyBottles.js";
 
 const AquaMarketHistoryScheme = new mongoose.Schema(
     {
@@ -9,7 +10,7 @@ const AquaMarketHistoryScheme = new mongoose.Schema(
         },
         actionType: {
             type: String,
-            enum: ["giving", "receiving", "fill", "pickup", "franchiseeFill", "franchiseeEmptyPickup", "franchiseeFullPickup", REALIZED_ACTION]
+            enum: ["giving", "receiving", "fill", "pickup", "franchiseeFill", "franchiseeEmptyPickup", "franchiseeFullPickup", REALIZED_ACTION, EMPTY_SHORTFALL_ACTION]
         },
         franchisee: {
             type: mongoose.Schema.Types.ObjectId,
@@ -28,7 +29,7 @@ const AquaMarketHistoryScheme = new mongoose.Schema(
             type: mongoose.Schema.Types.ObjectId,
             ref: "CourierAggregator"
         },
-        // Для "realized": заказ, который закрыл курьер
+        // Для "realized" и "emptyShortfall": заказ, который закрыл курьер
         order: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Order",

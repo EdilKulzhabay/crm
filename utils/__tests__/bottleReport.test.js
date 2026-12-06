@@ -53,7 +53,7 @@ describe("pipelines", () => {
 
 describe("buildBottleReport", () => {
     const franchisees = [
-        { _id: "fr1", fullName: "Иванов", b12kol: 5, b19kol: -3, fullBottles: pair(0, 10), emptyBottles: pair(1, 2), defective: pair(0, 4) },
+        { _id: "fr1", fullName: "Иванов", b12kol: 5, b19kol: -3, fullBottles: pair(0, 10), emptyBottles: pair(1, 2), defective: pair(0, 4), bottlesToCompensate: pair(0, 6) },
         { _id: "fr2", fullName: "Петров" },
     ];
     const aquaMarkets = [
@@ -65,6 +65,7 @@ describe("buildBottleReport", () => {
         totalReceivedB12: 0, totalReceivedB19: 30,
         totalDefectB12: 0, totalDefectB19: 2,
         totalAdjustmentB12: 0, totalAdjustmentB19: 10,
+        totalCompensationB12: 0, totalCompensationB19: 3,
         overLimitCount: 1, overLimitB12: 0, overLimitB19: 8,
     }];
     const marketRows = [{
@@ -77,6 +78,7 @@ describe("buildBottleReport", () => {
         fillFull12: 0, fillFull19: 4,
         franchiseeEmptyPickupFull12: 0, franchiseeEmptyPickupFull19: 9,
         franchiseeFullPickupFull12: 1, franchiseeFullPickupFull19: 6,
+        emptyShortfallFull12: 0, emptyShortfallFull19: 7,
     }];
 
     const report = buildBottleReport({ franchisees, aquaMarkets, franchiseeRows, marketRows });
@@ -87,6 +89,7 @@ describe("buildBottleReport", () => {
             received: pair(0, 30),
             defect: pair(0, 2),
             adjustment: pair(0, 10),
+            compensation: pair(0, 3),
             overLimit: { count: 1, bottles: pair(0, 8) },
         });
     });
@@ -97,6 +100,7 @@ describe("buildBottleReport", () => {
             full: pair(0, 10),
             empty: pair(1, 2),
             defective: pair(0, 4),
+            toCompensate: pair(0, 6),
         });
     });
 
@@ -112,6 +116,7 @@ describe("buildBottleReport", () => {
             filled: pair(0, 29),
             emptiesTakenByFranchisee: pair(0, 9),
             fullTakenByFranchisee: pair(1, 6),
+            emptyShortfall: pair(0, 7),
         });
         assert.deepEqual(market.current, { full: pair(0, 7), empty: pair(0, 3), realizedTotal: pair(0, 40) });
     });
@@ -131,5 +136,9 @@ describe("buildBottleReport", () => {
         assert.deepEqual(report.totals.realized, pair(0, 15));
         assert.equal(report.totals.overLimitCount, 1);
         assert.equal(report.totals.pickupAmount, 3900);
+        assert.deepEqual(report.franchisees[0].aquaMarketTotals.emptyShortfall, pair(0, 7));
+        assert.deepEqual(report.totals.emptyShortfall, pair(0, 7));
+        assert.deepEqual(report.totals.compensation, pair(0, 3));
+        assert.deepEqual(report.totals.toCompensate, pair(0, 6));
     });
 });

@@ -5,7 +5,7 @@ import CourierAggregator from "../Models/CourierAggregator.js";
 import ApiPayInvoice from "../Models/ApiPayInvoice.js";
 import Order from "../Models/Order.js";
 import bcrypt from "bcrypt";
-import { REALIZED_ACTION } from "../utils/realizedBottles.js";
+import { ACCOUNTING_HISTORY_ACTIONS } from "../utils/orderEmptyBottles.js";
 import { parseReportRange } from "../utils/bottleReport.js";
 import { loadBottleReport } from "../utils/bottleReportLoader.js";
 import { APP_AUTH_CODES, authenticateAppRequest, signAppToken, toAuthErrorResponse } from "../utils/franchiseeAppAuth.js";
@@ -476,7 +476,7 @@ export const getAquaMarketBottleHistory = async (req, res) => {
         const aquaMarket = await verifyAquaMarketToken(req);
         const { from, to } = req.query;
 
-        const query = { aquaMarket: aquaMarket._id, actionType: { $ne: REALIZED_ACTION } };
+        const query = { aquaMarket: aquaMarket._id, actionType: { $nin: ACCOUNTING_HISTORY_ACTIONS } };
         if (from || to) {
             query.createdAt = {};
             if (from) query.createdAt.$gte = new Date(from);
@@ -571,7 +571,7 @@ export const getFranchiseeAnalytics = async (req, res) => {
         const ids = aquaMarkets.map(am => am._id);
 
         const { from, to } = req.query;
-        const query = { aquaMarket: { $in: ids }, actionType: { $ne: REALIZED_ACTION } };
+        const query = { aquaMarket: { $in: ids }, actionType: { $nin: ACCOUNTING_HISTORY_ACTIONS } };
         if (from || to) {
             query.createdAt = {};
             if (from) query.createdAt.$gte = new Date(from);

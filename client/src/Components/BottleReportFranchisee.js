@@ -30,6 +30,7 @@ function AquaMarketBlock({ market }) {
             <Row label="Пополнено" pair={period.filled} />
             <Row label="Франчайзи забрал пустых" pair={period.emptiesTakenByFranchisee} />
             <Row label="Франчайзи забрал полных" pair={period.fullTakenByFranchisee} />
+            <Row label="Клиенты не вернули пустых" pair={period.emptyShortfall} />
             <Li>
                 Сейчас: полных <Info>{formatPair(current.full)}</Info>, пустых <Info>{formatPair(current.empty)}</Info>,
                 {" "}реализовано всего <Info>{formatPair(current.realizedTotal)}</Info>
@@ -52,6 +53,7 @@ export default function BottleReportFranchisee({ franchisee }) {
             <Row label="Принято цехом (пустые)" pair={period.received} />
             <Row label="Брак" pair={period.defect} />
             <Row label="Корректировки лимита" pair={period.adjustment} />
+            <Row label="Возмещено" pair={period.compensation} />
             {hasOverLimit && (
                 <Li>
                     <span className="bg-red px-1">Сверх лимита</span>: <Info>{period.overLimit.count}</Info> выдач,
@@ -59,6 +61,8 @@ export default function BottleReportFranchisee({ franchisee }) {
                 </Li>
             )}
             <Row label="Реализовано курьерами" pair={aquaMarketTotals.realized} />
+            <Row label="Клиенты не вернули пустых" pair={aquaMarketTotals.emptyShortfall} />
+            <Row label="К возмещению сейчас" pair={current.toCompensate} />
             <Row label="Доступно к получению сейчас" pair={current.limit} isWarning={isLimitNegative} />
             <Li>
                 На руках: полных <Info>{formatPair(current.full)}</Info>, пустых <Info>{formatPair(current.empty)}</Info>,

@@ -93,6 +93,9 @@ export default function BottleReport() {
                     <Li>Принято цехом: <Info>{formatPair(totals.received)}</Info></Li>
                     <Li>Брак: <Info>{formatPair(totals.defect)}</Info></Li>
                     <Li>Корректировки: <Info>{formatPair(totals.adjustment)}</Info></Li>
+                    <Li>Возмещено: <Info>{formatPair(totals.compensation)}</Info></Li>
+                    <Li>Клиенты не вернули пустых: <Info>{formatPair(totals.emptyShortfall)}</Info></Li>
+                    <Li>К возмещению сейчас: <Info>{formatPair(totals.toCompensate)}</Info></Li>
                     <Li>Выдач сверх лимита: <Info>{totals.overLimitCount}</Info></Li>
                     <Li>Курьерам отдано из аквамаркетов: <Info>{formatPair(totals.givenToCouriers)}</Info></Li>
                     <Li>Реализовано курьерами: <Info>{formatPair(totals.realized)}</Info></Li>

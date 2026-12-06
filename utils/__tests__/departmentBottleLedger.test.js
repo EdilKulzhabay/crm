@@ -1,6 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createBottleLedger, FranchiseeNotFoundError } from "../departmentBottleLedger.js";
+import { BottleInputError } from "../departmentBottles.js";
 import { OPERATIONS } from "../departmentBottles.js";
 
 /** Хранилище в памяти: франчайзи и история, с возможностью уронить отдельный шаг */
@@ -17,12 +18,15 @@ function fakeRepository({ limits = { b12kol: 0, b19kol: 50 }, failOn = null } = 
     };
 
     const repository = {
-        incFranchisee: async (id, delta) => {
+        incFranchisee: async (id, delta, guard = {}) => {
             if (failOn === "inc") throw new Error("inc failed");
             if (id !== franchisee._id) return null;
+            const isGuardMet = Object.entries(guard).every(([field, { $gte }]) => (franchisee.counters[field] || 0) >= $gte);
+            if (!isGuardMet) return null;
             applyInc(delta);
             return { _id: franchisee._id, fullName: franchisee.fullName, b12kol: franchisee.b12kol, b19kol: franchisee.b19kol };
         },
+        franchiseeExists: async (id) => id === franchisee._id,
         createHistory: async (doc) => {
             if (failOn === "create") throw new Error("create failed");
             const saved = { _id: `h${nextId++}`, ...doc };
@@ -99,6 +103,42 @@ describe("bottle ledger: record", () => {
         );
         assert.equal(state.franchisee.b19kol, 50);
         assert.equal(state.franchisee.counters["defective.b19"], 0);
+    });
+});
+
+describe("bottle ledger: compensation", () => {
+    test("compensation within the accumulated amount raises the limit", async () => {
+        const { state, repository } = fakeRepository({ limits: { b12kol: 0, b19kol: 10 } });
+        state.franchisee.counters["bottlesToCompensate.b19"] = 5;
+        const ledger = createBottleLedger(repository);
+
+        await ledger.record({ operation: OPERATIONS.compensation, franchiseeId: "f1", counts: { b12kol: 0, b19kol: 3 }, authorId: "sa" });
+
+        assert.equal(state.franchisee.b19kol, 13);
+        assert.equal(state.franchisee.counters["bottlesToCompensate.b19"], 2);
+        assert.equal(state.histories.size, 1);
+    });
+
+    test("compensating more than accumulated is rejected without changes", async () => {
+        const { state, repository } = fakeRepository({ limits: { b12kol: 0, b19kol: 10 } });
+        state.franchisee.counters["bottlesToCompensate.b19"] = 2;
+        const ledger = createBottleLedger(repository);
+
+        await assert.rejects(
+            ledger.record({ operation: OPERATIONS.compensation, franchiseeId: "f1", counts: { b12kol: 0, b19kol: 3 } }),
+            (error) => error instanceof BottleInputError && /больше/.test(error.message),
+        );
+        assert.equal(state.franchisee.b19kol, 10);
+        assert.equal(state.histories.size, 0);
+    });
+
+    test("unknown franchisee is still reported as not found", async () => {
+        const { repository } = fakeRepository();
+        const ledger = createBottleLedger(repository);
+        await assert.rejects(
+            ledger.record({ operation: OPERATIONS.compensation, franchiseeId: "nope", counts: { b12kol: 0, b19kol: 1 } }),
+            FranchiseeNotFoundError,
+        );
     });
 });
 

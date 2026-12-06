@@ -28,6 +28,8 @@ import {
 } from "../utils/realizedBottles.js";
 import { parseReportRange } from "../utils/bottleReport.js";
 import { loadBottleReport } from "../utils/bottleReportLoader.js";
+import Order from "../Models/Order.js";
+import { extraEmptiesMatch, toExtraEmptiesRow } from "../utils/orderEmptyBottles.js";
 
 // Маппинг между франчайзи и курьерами по fullName
 const franchiseeCourierMapping = {
@@ -307,6 +309,54 @@ export const getFranchiseeRealizationHint = async (req, res) => {
         });
     } catch (error) {
         return sendBottleError(res, error, "getFranchiseeRealizationHint");
+    }
+}
+
+const DEFAULT_COMPENSATION_COMMENT = "Возмещение невозвращённых клиентами бутылей";
+
+/**
+ * Возмещение франчайзи бутылей, которые клиенты не вернули курьерам: «к возмещению» −N, лимит +N.
+ * Больше накопленного возместить нельзя (проверяется атомарно в bottleLedger).
+ */
+export const compensateFranchiseeBottles = async (req, res) => {
+    try {
+        const franchiseeId = parseFranchiseeId(req.body.franchisee);
+        const counts = parseBottleCounts(req.body.data);
+        const comment = req.body.comment ? parseComment(req.body.comment) : DEFAULT_COMPENSATION_COMMENT;
+
+        const { history } = await bottleLedger.record({
+            operation: OPERATIONS.compensation,
+            franchiseeId,
+            counts,
+            authorId: req.userId,
+            comment,
+        });
+        return res.json({ success: true, limitAfter: history.limitAfter });
+    } catch (error) {
+        return sendBottleError(res, error, "compensateFranchiseeBottles");
+    }
+}
+
+const MAX_EXTRA_EMPTIES_ROWS = 300;
+
+/** Заказы за период, где клиент вернул пустых больше, чем получил полных (суперадмин) */
+export const getExtraEmptiesOrders = async (req, res) => {
+    try {
+        const range = parseReportRange(req.body.startDate, req.body.endDate);
+        const orders = await Order.find(extraEmptiesMatch(range))
+            .select("_id deliveredTime products emptyBottles address.actual client franchisee courierAggregator")
+            .populate("client", "fullName userName")
+            .populate("franchisee", "fullName")
+            .populate("courierAggregator", "fullName")
+            .sort({ deliveredTime: -1 })
+            .limit(MAX_EXTRA_EMPTIES_ROWS + 1)
+            .lean();
+
+        const isTruncated = orders.length > MAX_EXTRA_EMPTIES_ROWS;
+        const rows = orders.slice(0, MAX_EXTRA_EMPTIES_ROWS).map(toExtraEmptiesRow);
+        return res.json({ success: true, orders: rows, isTruncated });
+    } catch (error) {
+        return sendBottleError(res, error, "getExtraEmptiesOrders");
     }
 }
 

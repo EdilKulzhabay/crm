@@ -17,6 +17,8 @@ export const OPERATIONS = Object.freeze({
     receive: "receive",
     defect: "defect",
     adjustment: "adjustment",
+    // Суперадмин возмещает франчайзи бутыли, которые клиенты не вернули курьерам (User.bottlesToCompensate)
+    compensation: "compensation",
 });
 export const OPERATION_VALUES = Object.freeze(Object.values(OPERATIONS));
 
@@ -33,6 +35,7 @@ const OPERATION_EFFECTS = Object.freeze({
     [OPERATIONS.receive]: { limitSign: 1, counters: { emptyBottles: -1 } },
     [OPERATIONS.defect]: { limitSign: -1, counters: { emptyBottles: -1, defective: 1 } },
     [OPERATIONS.adjustment]: { limitSign: 1, counters: {} },
+    [OPERATIONS.compensation]: { limitSign: 1, counters: { bottlesToCompensate: -1 }, guardCounter: "bottlesToCompensate" },
 });
 
 /** Статус фильтра истории в CRM → операция */
@@ -41,6 +44,7 @@ const HISTORY_STATUS_OPERATIONS = Object.freeze({
     giving: OPERATIONS.give,
     defect: OPERATIONS.defect,
     adjustment: OPERATIONS.adjustment,
+    compensation: OPERATIONS.compensation,
 });
 
 export class BottleInputError extends Error {
@@ -123,6 +127,19 @@ export function franchiseeDeltaFor(operation, counts) {
     }, {});
 }
 
+/**
+ * Условия для фильтра findOneAndUpdate: счётчика guardCounter должно хватать на операцию
+ * (возместить можно не больше накопленного). Для операций без guardCounter — {}.
+ */
+export function franchiseeGuardFor(operation, counts) {
+    const counter = OPERATION_EFFECTS[operation]?.guardCounter;
+    if (!counter) return {};
+    return Object.fromEntries(
+        BOTTLE_KEYS.filter((key) => (counts?.[key] || 0) > 0)
+            .map((key) => [`${counter}.${SIZE_BY_KEY[key]}`, { $gte: counts[key] }])
+    );
+}
+
 /** Обратные изменения: откат операции при её удалении */
 export function invertDelta(delta) {
     return Object.fromEntries(Object.entries(delta).map(([field, value]) => [field, -value]));
@@ -173,5 +190,7 @@ export function departmentTotalsGroup() {
         totalDefectB19: sumFor(OPERATIONS.defect, "b19kol"),
         totalAdjustmentB12: sumFor(OPERATIONS.adjustment, "b12kol"),
         totalAdjustmentB19: sumFor(OPERATIONS.adjustment, "b19kol"),
+        totalCompensationB12: sumFor(OPERATIONS.compensation, "b12kol"),
+        totalCompensationB19: sumFor(OPERATIONS.compensation, "b19kol"),
     };
 }

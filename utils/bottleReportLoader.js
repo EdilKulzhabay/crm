@@ -5,7 +5,7 @@ import AquaMarketHistory from "../Models/AquaMarketHistory.js";
 import { FRANCHISEE_ROLE } from "./departmentBottleLedger.js";
 import { aquaMarketReportPipeline, buildBottleReport, franchiseeReportPipeline } from "./bottleReport.js";
 
-const FRANCHISEE_FIELDS = "_id fullName b12kol b19kol fullBottles emptyBottles defective";
+const FRANCHISEE_FIELDS = "_id fullName b12kol b19kol fullBottles emptyBottles defective bottlesToCompensate";
 const AQUA_MARKET_FIELDS = "_id franchisee address userName full empty realized";
 
 /**

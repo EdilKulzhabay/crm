@@ -1,5 +1,6 @@
 import { parseAlmatyDayRange } from "./almatyDateRange.js";
 import { BottleInputError, OPERATIONS, departmentTotalsGroup } from "./departmentBottles.js";
+import { EMPTY_SHORTFALL_ACTION } from "./orderEmptyBottles.js";
 
 /**
  * Единый отчёт по бутылям за период: по каждому франчайзи (операции с цехом, DepartmentHistory)
@@ -11,7 +12,7 @@ const MAX_REPORT_DAYS = 366;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Действия аквамаркета, которые попадают в отчёт */
-const MARKET_ACTIONS = Object.freeze(["giving", "receiving", "pickup", "realized", "franchiseeFill", "fill", "franchiseeEmptyPickup", "franchiseeFullPickup"]);
+const MARKET_ACTIONS = Object.freeze(["giving", "receiving", "pickup", "realized", "franchiseeFill", "fill", "franchiseeEmptyPickup", "franchiseeFullPickup", EMPTY_SHORTFALL_ACTION]);
 
 /**
  * @param {unknown} startDate ГГГГ-ММ-ДД (Алматы)
@@ -90,6 +91,7 @@ function franchiseePeriod(row = {}) {
         received: pair(row.totalReceivedB12, row.totalReceivedB19),
         defect: pair(row.totalDefectB12, row.totalDefectB19),
         adjustment: pair(row.totalAdjustmentB12, row.totalAdjustmentB19),
+        compensation: pair(row.totalCompensationB12, row.totalCompensationB19),
         overLimit: { count: row.overLimitCount || 0, bottles: pair(row.overLimitB12, row.overLimitB19) },
     };
 }
@@ -107,10 +109,12 @@ function marketPeriod(row = {}) {
         filled: addPairs([full("franchiseeFill"), full("fill")]),
         emptiesTakenByFranchisee: full("franchiseeEmptyPickup"),
         fullTakenByFranchisee: full("franchiseeFullPickup"),
+        // Клиенты вернули пустых меньше, чем получили полных (записано при закрытии заказа)
+        emptyShortfall: full(EMPTY_SHORTFALL_ACTION),
     };
 }
 
-const MARKET_TOTAL_KEYS = Object.freeze(["givenToCouriers", "emptiesFromCouriers", "returnedFullByCouriers", "realized", "filled", "emptiesTakenByFranchisee", "fullTakenByFranchisee"]);
+const MARKET_TOTAL_KEYS = Object.freeze(["givenToCouriers", "emptiesFromCouriers", "returnedFullByCouriers", "realized", "filled", "emptiesTakenByFranchisee", "fullTakenByFranchisee", "emptyShortfall"]);
 
 function sumMarkets(markets) {
     const totals = Object.fromEntries(MARKET_TOTAL_KEYS.map((key) => [key, addPairs(markets.map((m) => m.period[key]))]));
@@ -149,6 +153,9 @@ function buildTotals(franchisees) {
         received: sumPairs((f) => f.period.received),
         defect: sumPairs((f) => f.period.defect),
         adjustment: sumPairs((f) => f.period.adjustment),
+        compensation: sumPairs((f) => f.period.compensation),
+        emptyShortfall: sumPairs((f) => f.aquaMarketTotals.emptyShortfall),
+        toCompensate: sumPairs((f) => f.current.toCompensate),
         overLimitCount: sumNumbers(franchisees.map((f) => f.period.overLimit.count)),
         realized: sumPairs((f) => f.aquaMarketTotals.realized),
         givenToCouriers: sumPairs((f) => f.aquaMarketTotals.givenToCouriers),
@@ -175,6 +182,7 @@ export function buildBottleReport({ franchisees, aquaMarkets, franchiseeRows, ma
                 full: copyPair(franchisee.fullBottles),
                 empty: copyPair(franchisee.emptyBottles),
                 defective: copyPair(franchisee.defective),
+                toCompensate: copyPair(franchisee.bottlesToCompensate),
             },
             aquaMarkets: markets,
             aquaMarketTotals: sumMarkets(markets),

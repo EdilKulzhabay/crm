@@ -7,6 +7,7 @@ import Li from "../../Components/Li";
 import LinkButton from "../../Components/LinkButton";
 import useCarWashCouponStats from "../../Components/CarWash/useCarWashCouponStats";
 import useFetchUserData from "../../customHooks/useFetchUserData";
+import ExtraEmptiesOrders from "../../Components/ExtraEmptiesOrders";
 
 export default function SuperAdmin() {
     const [info, setInfo] = useState({});
@@ -320,6 +321,7 @@ export default function SuperAdmin() {
                     <LinkButton color="green" href="/sendNotificationToClients">Отправить уведомление</LinkButton>
                 </div>
             </Div>
+            <ExtraEmptiesOrders />
             <Div />
         </Container>
     );

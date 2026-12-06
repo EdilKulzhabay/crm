@@ -122,6 +122,8 @@ export default function DepartmentInfoFranchisee() {
         <Li>Брак 18,9: <Info>{info?.totalDefectB19 || 0}</Info></Li>
         <Li>Корректировки 12,5: <Info>{info?.totalAdjustmentB12 || 0}</Info></Li>
         <Li>Корректировки 18,9: <Info>{info?.totalAdjustmentB19 || 0}</Info></Li>
+        <Li>Возмещено 12,5: <Info>{info?.totalCompensationB12 || 0}</Info></Li>
+        <Li>Возмещено 18,9: <Info>{info?.totalCompensationB19 || 0}</Info></Li>
         <Div />
 
         {history && history.length > 0 && history.map((item) => {

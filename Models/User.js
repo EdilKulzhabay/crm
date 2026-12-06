@@ -67,6 +67,11 @@ const UserSchema = new mongoose.Schema(
             b12: { type: Number, default: 0 },
             b19: { type: Number, default: 0 }
         },
+        // Бутыли, которые клиенты не вернули курьерам (пустых меньше полных) — компания возмещает франчайзи
+        bottlesToCompensate: {
+            b12: { type: Number, default: 0 },
+            b19: { type: Number, default: 0 }
+        },
         aquaMarkets: [{
             type: mongoose.Schema.Types.ObjectId,
             ref: "AquaMarket"

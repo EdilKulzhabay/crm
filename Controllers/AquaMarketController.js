@@ -7,7 +7,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { getTodayAlmaty } from "../utils/dateUtils.js";
 import { parseAlmatyDayRange } from "../utils/almatyDateRange.js";
-import { REALIZED_ACTION } from "../utils/realizedBottles.js";
+import { ACCOUNTING_HISTORY_ACTIONS } from "../utils/orderEmptyBottles.js";
 
 export const addAquaMarket = async (req, res) => {
     try {
@@ -218,7 +218,7 @@ export const getAquaMarketHistory = async (req, res) => {
         const eDate = new Date(endDate);
         eDate.setHours(23, 59, 59, 999);
 
-        const aquaMarketHistory = await AquaMarketHistory.find({aquaMarket: aquaMarketId, actionType: { $ne: REALIZED_ACTION }, createdAt: {
+        const aquaMarketHistory = await AquaMarketHistory.find({aquaMarket: aquaMarketId, actionType: { $nin: ACCOUNTING_HISTORY_ACTIONS }, createdAt: {
             $gte: sDate,
             $lte: eDate
         }})

@@ -289,3 +289,9 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
   - `take {full, empty}` — забрать полные и пустые разом: оба остатка проверяются и списываются одним `findOneAndUpdate` (`takeStockFilter`), при нехватке не списывается ничего, сообщение — `describeTakeShortage`; в историю пишутся `franchiseeFullPickup` и/или `franchiseeEmptyPickup`;
   - `takeEmpty {bottles}` — только для старых сборок приложения.
 - Действия с `{bottles}` описаны в `franchiseeActionFlow` (`utils/aquaMarketStock.js`). Получателю бутыли добавляются после списания; при сбое списание откатывается.
+
+## Пустые при закрытии заказа: недостача и возмещение
+- Логика — `utils/orderEmptyBottles.js`. Курьер закрыл заказ, пустых меньше полных → недостача раскладывается по аквамаркетам в том же FIFO-порядке, что и «реализовано» (только бутыли из `bottleQueue`), копится у франчайзи-владельца в `User.bottlesToCompensate` и пишется в `AquaMarketHistory` (`emptyShortfall`). Сбой только логируется.
+- `realized` и `emptyShortfall` — учётные записи (`ACCOUNTING_HISTORY_ACTIONS`), из общих списков и графиков истории аквамаркета исключены.
+- Возмещение: `POST /compensateFranchiseeBottles {franchisee, data, comment?}` (суперадмин) — операция цеха `compensation`: лимит +N, «к возмещению» −N; больше накопленного нельзя (guard в `bottleLedger`, `franchiseeGuardFor`). Удаление записи суперадмином откатывает обе стороны.
+- Пустых больше полных: `POST /getExtraEmptiesOrders {startDate, endDate}` (суперадмин, до 300 строк, индекс `Order.deliveredTime`) — список на главной суперадмина (`ExtraEmptiesOrders`).

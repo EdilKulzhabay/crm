@@ -4,6 +4,7 @@ const OPERATION_VIEW = {
     receive: { label: "Принято", className: "bg-red" },
     defect: { label: "Брак", className: "bg-yellow-600" },
     adjustment: { label: "Корректировка", className: "bg-blue-600" },
+    compensation: { label: "Возмещение", className: "bg-purple-600" },
 };
 
 /**

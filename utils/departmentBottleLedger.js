@@ -1,6 +1,6 @@
 import User from "../Models/User.js";
 import DepartmentHistory from "../Models/DepartmentHistory.js";
-import { BOTTLE_KEYS, franchiseeDeltaFor, invertDelta, isOverLimit } from "./departmentBottles.js";
+import { BOTTLE_KEYS, BottleInputError, franchiseeDeltaFor, franchiseeGuardFor, invertDelta, isOverLimit } from "./departmentBottles.js";
 
 // Франчайзи в CRM — пользователь с ролью "admin"
 export const FRANCHISEE_ROLE = "admin";
@@ -14,11 +14,12 @@ export class FranchiseeNotFoundError extends Error {
 }
 
 export const defaultBottleLedgerRepository = {
-    /** Атомарный $inc только у франчайзи; возвращает лимиты после изменения или null */
-    incFranchisee: (franchiseeId, delta) =>
-        User.findOneAndUpdate({ _id: franchiseeId, role: FRANCHISEE_ROLE }, { $inc: delta }, { new: true })
+    /** Атомарный $inc только у франчайзи (и только если выполнен guard); возвращает лимиты после изменения или null */
+    incFranchisee: (franchiseeId, delta, guard = {}) =>
+        User.findOneAndUpdate({ _id: franchiseeId, role: FRANCHISEE_ROLE, ...guard }, { $inc: delta }, { new: true })
             .select("_id fullName b12kol b19kol")
             .lean(),
+    franchiseeExists: async (franchiseeId) => Boolean(await User.exists({ _id: franchiseeId, role: FRANCHISEE_ROLE })),
     revertFranchisee: (franchiseeId, delta) => User.updateOne({ _id: franchiseeId }, { $inc: delta }),
     createHistory: async (doc) => (await DepartmentHistory.create(doc)).toObject(),
     /** Удаление первым шагом: повторный запрос не найдёт запись и не откатит её второй раз */
@@ -39,8 +40,15 @@ export function createBottleLedger(repository = defaultBottleLedgerRepository) {
          */
         async record({ operation, franchiseeId, counts, departmentId = null, authorId = null, comment = "" }) {
             const delta = franchiseeDeltaFor(operation, counts);
-            const franchisee = await repository.incFranchisee(franchiseeId, delta);
-            if (!franchisee) throw new FranchiseeNotFoundError();
+            const guard = franchiseeGuardFor(operation, counts);
+            const franchisee = await repository.incFranchisee(franchiseeId, delta, guard);
+            if (!franchisee) {
+                const isGuarded = Object.keys(guard).length > 0;
+                if (isGuarded && (await repository.franchiseeExists(franchiseeId))) {
+                    throw new BottleInputError("Нельзя возместить больше, чем накоплено к возмещению");
+                }
+                throw new FranchiseeNotFoundError();
+            }
 
             const limitAfter = Object.fromEntries(BOTTLE_KEYS.map((key) => [key, franchisee[key] ?? 0]));
             try {

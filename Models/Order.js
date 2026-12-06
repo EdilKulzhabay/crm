@@ -244,5 +244,7 @@ const OrderSchema = new mongoose.Schema(
 OrderSchema.index({ client: 1, "date.d": -1 });
 /** Кабинет партнёра по доставке: заказы его курьеров за период (utils/deliveryPartnerOrders.js) */
 OrderSchema.index({ courierAggregator: 1, "date.d": -1 });
+// Список заказов, где клиент вернул пустых больше полных, за период (CRM суперадмина)
+OrderSchema.index({ deliveredTime: -1 });
 
 export default mongoose.model("Order", OrderSchema);
