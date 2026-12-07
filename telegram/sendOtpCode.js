@@ -2,8 +2,8 @@ import axios from "axios";
 import { isValidAuthPhone, normalizePhoneForWhatsApp, maskPhoneForLog } from "../whatsApp/normalizePhone.js";
 
 /**
- * Код входа/регистрации клиента и партнёра уходит не клиенту, а в Telegram-группу операторов:
- * оператор вручную пересылает его клиенту в WhatsApp. Курьеры по-прежнему получают код через edna.
+ * Код входа/регистрации клиента, партнёра и регистрации курьера уходит не пользователю, а в Telegram-группу
+ * операторов: оператор вручную пересылает его в WhatsApp.
  *
  * Env: TELEGRAM_BOT_TOKEN_SUPPORT (тот же бот, что для поддержки и выводов),
  * TELEGRAM_OTP_CHAT_ID — id группы с кодами (в группе только операторы: коды дают вход в аккаунт).
@@ -14,6 +14,7 @@ export const OTP_PURPOSE_LABELS = Object.freeze({
     "client-password-reset": "Восстановление пароля клиента",
     "partner-register": "Регистрация партнёра",
     "partner-login": "Вход партнёра",
+    "courier-register": "Регистрация курьера",
 });
 
 const ALMATY_TIME_ZONE = "Asia/Almaty";

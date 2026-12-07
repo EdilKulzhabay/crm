@@ -20,6 +20,11 @@ describe("buildOtpMessage", () => {
         assert.match(text, /14:05/);
     });
 
+    test("courier registration has its own label", () => {
+        const text = buildOtpMessage({ phoneNorm: "77001234567", code: "4321", purpose: "courier-register" });
+        assert.match(text, /Назначение: Регистрация курьера/);
+    });
+
     test("falls back to escaped raw purpose for unknown keys", () => {
         const text = buildOtpMessage({ phoneNorm: "77000000000", code: "1", purpose: "other<x>" });
         assert.match(text, /Назначение: other&lt;x&gt;/);

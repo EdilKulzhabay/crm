@@ -151,8 +151,8 @@ PORT=               # Порт сервера
 
 ## Коды входа (OTP)
 
-- Клиенты (регистрация `/sendMail`, восстановление пароля, вход `/sendLoginOtp`) и партнёры: код **не** уходит клиенту автоматически — `telegram/sendOtpCode.js#sendTelegramOtp` шлёт его в Telegram-группу операторов (код, номер ссылкой `wa.me`, назначение, время), оператор вручную пересылает его клиенту в WhatsApp. Edna для них отключена.
-- Курьеры (`courierAggregatorSendCode`) по-прежнему получают код через edna (`utils/edna.js#sendWhatsAppOtp`).
+- Клиенты (регистрация `/sendMail`, восстановление пароля, вход `/sendLoginOtp`), партнёры и курьеры (регистрация `courierAggregatorSendCode`, назначение `courier-register`): код **не** уходит пользователю автоматически — `telegram/sendOtpCode.js#sendTelegramOtp` шлёт его в Telegram-группу операторов (код, номер ссылкой `wa.me`, назначение, время), оператор вручную пересылает его клиенту в WhatsApp. Edna для них отключена.
+- edna (`utils/edna.js#sendWhatsAppOtp`) для кодов больше не используется. Курьерская регистрация дополнительно дублирует код с почтой в `TELEGRAM_VERIFICATION_CHAT_ID` (`sendVerificationTelegram`, как и раньше).
 - Env: `TELEGRAM_BOT_TOKEN_SUPPORT` + `TELEGRAM_OTP_CHAT_ID` (id группы; в группе только операторы). Не заданы — отправка кода падает с 500 «Не удалось отправить код».
 - Тесты: `npm run test:partner` (`utils/__tests__/sendOtpCode.test.js`).
 
