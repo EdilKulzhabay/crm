@@ -11,6 +11,7 @@ import { loadBottleReport } from "../utils/bottleReportLoader.js";
 import { APP_AUTH_CODES, authenticateAppRequest, signAppToken, toAuthErrorResponse } from "../utils/franchiseeAppAuth.js";
 import { FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
 import { describeTakeShortage, franchiseeActionFlow, incFor, isInvoicePaid, pairTotal, parseBottlePair, parseOptionalCourierId, parsePaymentType, parsePickupAmount, parseTakeBottles, stockFilter, takeStockFilter } from "../utils/aquaMarketStock.js";
+import { applyMarketExchange, loadFranchiseeBottleLocations, revertExchange } from "../utils/bottleOwnershipStore.js";
 import { createQrInvoice as apipayCreateQrInvoice, getInvoice as apipayGetInvoice } from "../utils/apipay.js";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -63,52 +64,29 @@ const revertAquaMarketStock = (aquaMarketId, inc) =>
     AquaMarket.updateOne({ _id: aquaMarketId }, { $inc: negateInc(inc) })
         .catch((error) => console.error(`[aquaMarketStock] НЕ удалось откатить склад ${aquaMarketId}`, inc, error));
 
-/** Обновляет курьера; при сбое откатывает склад и пробрасывает ошибку */
-const updateCourierOrRevert = async (courierId, courierUpdate, aquaMarketId, stockInc) => {
-    try {
-        await CourierAggregator.updateOne({ _id: courierId }, courierUpdate);
-    } catch (error) {
-        await revertAquaMarketStock(aquaMarketId, stockInc);
-        throw error;
-    }
-};
-
 /** История — журнал уже проведённой операции: её сбой не отменяет движение бутылей, но пишется в лог */
 const recordAquaMarketHistory = (entry) =>
     AquaMarketHistory.create(entry)
         .catch((error) => console.error("[aquaMarketHistory] не удалось записать историю", entry, error));
 const readLoginField = (value) => (typeof value === "string" ? value.trim() : "");
 
-// Убирает из FIFO-очереди курьера полные бутыли, ранее выданные ИМЕННО этим аквамаркетом
-// (если курьер возвращает их обратно тому же аквамаркету — они не были и не будут реализованы).
-const refundBottleQueueForMarket = (queue, aquaMarketId, refundB12, refundB19) => {
-    let remainB12 = refundB12;
-    let remainB19 = refundB19;
-
-    const workQueue = (queue || []).map(e => ({
-        aquaMarketId: e.aquaMarketId,
-        franchiseeId: e.franchiseeId,
-        b12: Number(e.b12) || 0,
-        b19: Number(e.b19) || 0,
-    }));
-
-    for (const entry of workQueue) {
-        if (remainB12 <= 0 && remainB19 <= 0) break;
-        if (String(entry.aquaMarketId) !== String(aquaMarketId)) continue;
-
-        const take12 = Math.min(remainB12, entry.b12);
-        const take19 = Math.min(remainB19, entry.b19);
-        entry.b12 -= take12;
-        entry.b19 -= take19;
-        remainB12 -= take12;
-        remainB19 -= take19;
+/**
+ * Обмен с курьером: склад + разбивка «чьи бутыли» (utils/bottleOwnershipStore.js), затем курьер
+ * (счётчики + очереди полных и пустых). Сбой обновления курьера откатывает склад.
+ */
+const exchangeWithCourier = async ({ aquaMarketId, courier, filter, stockInc, insufficientMessage, counterInc, giveFull, receiveFull, receiveEmpty }) => {
+    const { updated, plan, undo } = await applyMarketExchange({
+        filter, inc: stockInc, insufficientMessage, courier, giveFull, receiveFull, receiveEmpty,
+    });
+    const courierUpdate = { $inc: counterInc, $set: { bottleQueue: plan.bottleQueue, emptyQueue: plan.emptyQueue } };
+    try {
+        await applyAquaMarketStopRemoval(courier.orders, aquaMarketId, courierUpdate);
+        await CourierAggregator.updateOne({ _id: courier._id }, courierUpdate);
+    } catch (error) {
+        await revertExchange(undo);
+        throw error;
     }
-
-    return {
-        newQueue: workQueue.filter(e => e.b12 > 0 || e.b19 > 0),
-        unmatchedB12: remainB12,
-        unmatchedB19: remainB19,
-    };
+    return updated;
 };
 
 // Бутыли отданы/приняты у этого курьера — убирает ВСЕ остановки "поездка в аквамаркет" на этот
@@ -222,29 +200,23 @@ export const releaseBottles = async (req, res) => {
             return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
         }
 
-        const courier = await findCourierOrFail(courierId, "orders");
+        const courier = await findCourierOrFail(courierId, "orders bottleQueue emptyQueue");
         const stockInc = {
             ...incFor("full", giveFull, -1),
             ...incFor("empty", receiveEmpty, 1),
             dispensedBottlesKol: pairTotal(giveFull),
         };
-        const updated = await updateAquaMarketStock(
-            stockFilter(aquaMarket._id, "full", giveFull),
-            stockInc,
-            "Недостаточно полных бутылей на складе",
-        );
+        const filter = stockFilter(aquaMarket._id, "full", giveFull);
+        const insufficientMessage = "Недостаточно полных бутылей на складе";
 
-        if (courier) {
-            const courierUpdate = { $inc: { capacity12: giveFull.b12, capacity19: giveFull.b19 } };
-            if (pairTotal(giveFull) > 0) {
-                // Выданные полные — в FIFO-очередь курьера, чтобы при доставке засчитать их этому аквамаркету как «реализованные»
-                courierUpdate.$push = {
-                    bottleQueue: { aquaMarketId: aquaMarket._id, franchiseeId: aquaMarket.franchisee, b12: giveFull.b12, b19: giveFull.b19 },
-                };
-            }
-            await applyAquaMarketStopRemoval(courier.orders, aquaMarket._id, courierUpdate);
-            await updateCourierOrRevert(courierId, courierUpdate, aquaMarket._id, stockInc);
-        }
+        // Без курьера (самовывоз и т.п.) разбивка «чьи бутыли» не меняется — только остаток
+        const updated = courier
+            ? await exchangeWithCourier({
+                aquaMarketId: aquaMarket._id, courier, filter, stockInc, insufficientMessage, giveFull, receiveEmpty,
+                // Выданные полные (сначала чужие, затем свои) — в очередь реализации; сданные пустые — из очереди пустых
+                counterInc: { capacity12: giveFull.b12, capacity19: giveFull.b19, emptyBottles12: -receiveEmpty.b12, emptyBottles19: -receiveEmpty.b19 },
+            })
+            : await updateAquaMarketStock(filter, stockInc, insufficientMessage);
 
         await recordAquaMarketHistory({
             aquaMarket: aquaMarket._id,
@@ -272,27 +244,19 @@ export const acceptBottles = async (req, res) => {
             return res.status(400).json({ success: false, message: NO_BOTTLES_MESSAGE });
         }
 
-        const courier = await findCourierOrFail(courierId, "orders bottleQueue");
+        const courier = await findCourierOrFail(courierId, "orders bottleQueue emptyQueue");
         const stockInc = { ...incFor("full", receiveFull, 1), ...incFor("empty", receiveEmpty, 1) };
-        const updated = await updateAquaMarketStock({ _id: aquaMarket._id }, stockInc, "Аквамаркет не найден");
+        const filter = { _id: aquaMarket._id };
+        const insufficientMessage = "Аквамаркет не найден";
 
-        if (courier) {
-            const courierUpdate = {
-                $inc: {
-                    capacity12: -receiveFull.b12,
-                    capacity19: -receiveFull.b19,
-                    emptyBottles12: -receiveEmpty.b12,
-                    emptyBottles19: -receiveEmpty.b19,
-                },
-            };
-            if (pairTotal(receiveFull) > 0) {
-                // Полные, возвращённые тому же аквамаркету, не реализованы — убираем их из FIFO-очереди курьера
-                const refund = refundBottleQueueForMarket(courier.bottleQueue || [], aquaMarket._id, receiveFull.b12, receiveFull.b19);
-                courierUpdate.$set = { bottleQueue: refund.newQueue };
-            }
-            await applyAquaMarketStopRemoval(courier.orders, aquaMarket._id, courierUpdate);
-            await updateCourierOrRevert(courierId, courierUpdate, aquaMarket._id, stockInc);
-        }
+        // Принятые полные и пустые уходят из очередей курьера (сначала партии этого аквамаркета);
+        // чужие остаются в аквамаркете как бутыли их владельцев, неучтённые — как бутыли цеха
+        const updated = courier
+            ? await exchangeWithCourier({
+                aquaMarketId: aquaMarket._id, courier, filter, stockInc, insufficientMessage, receiveFull, receiveEmpty,
+                counterInc: { capacity12: -receiveFull.b12, capacity19: -receiveFull.b19, emptyBottles12: -receiveEmpty.b12, emptyBottles19: -receiveEmpty.b19 },
+            })
+            : await updateAquaMarketStock(filter, stockInc, insufficientMessage);
 
         await recordAquaMarketHistory({
             aquaMarket: aquaMarket._id,
@@ -705,6 +669,17 @@ export const franchiseeAquaMarketAction = async (req, res) => {
 };
 
 // ─── Franchisee — AquaMarket History ─────────────────────────────────────────
+
+/** Где сейчас бутыли франчайзи: у курьеров и в чужих аквамаркетах */
+export const getFranchiseeBottleLocationsMobile = async (req, res) => {
+    try {
+        const user = await verifyFranchiseeToken(req);
+        const locations = await loadFranchiseeBottleLocations(user._id);
+        return res.json({ success: true, ...locations });
+    } catch (error) {
+        return sendAppError(res, error, "getFranchiseeBottleLocationsMobile");
+    }
+};
 
 /** Отчёт по бутылям за период для самого франчайзи (тот же, что в CRM, но только его строка) */
 export const getFranchiseeBottleReportMobile = async (req, res) => {

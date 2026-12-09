@@ -44,6 +44,7 @@ import { getLatestAppVersionValue } from "../utils/mobileAppVersion.js";
 import { recalculateCourierAggregatorRating } from "../utils/courierRating.js";
 import { parseDeviceId } from "../calls/callPolicy.js";
 import { issueClientSession, refreshClientSession, revokeClientSession, RefreshRejectedError } from "../utils/clientSessions.js";
+import { recordClientAuthEvent } from "../utils/clientAuthEvents.js";
 
 /** Строка для счёта; старые документы могли хранить вложенный объект */
 function normalizeInvoiceLegalData(raw) {
@@ -851,6 +852,7 @@ export const clientRegister = async (req, res) => {
         }
 
         const { accessToken, refreshToken } = await issueClientSession(client._id);
+        await recordClientAuthEvent({ clientId: client._id, type: "register", method: "otp", phone: phoneNorm });
 
         const clientData = await withOrderSameDayUntilHour({
             _id: client._id,
@@ -979,6 +981,13 @@ export const clientLogin = async (req, res) => {
         }
 
         const { accessToken, refreshToken, clientData } = await buildClientLoginResponse(candidate);
+        await recordClientAuthEvent({
+            clientId: candidate._id,
+            type: "login",
+            method: "password",
+            phone: phone ? normalizePhoneForWhatsApp(phone) || String(phone) : null,
+            mail: phone ? null : mail?.toLowerCase(),
+        });
 
         res.json({ success: true, accessToken, refreshToken, clientData });
     } catch (error) {
@@ -1123,6 +1132,7 @@ export const clientLoginOtp = async (req, res) => {
         }
 
         const { accessToken, refreshToken, clientData } = await buildClientLoginResponse(candidate);
+        await recordClientAuthEvent({ clientId: candidate._id, type: "login", method: "otp", phone: phoneNorm });
 
         res.json({ success: true, accessToken, refreshToken, clientData });
     } catch (error) {

@@ -175,6 +175,11 @@ const OrderSchema = new mongoose.Schema(
             type: Date,
             default: null
         },
+        // Суперадмин просмотрел заказ в списке «Пустых вернули меньше, чем полных» (главная CRM)
+        shortfallReviewedAt: {
+            type: Date,
+            default: null
+        },
         chatMessages: [{
             text: {
                 type: String,

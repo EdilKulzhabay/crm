@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import CourierBottleQueues from "../Components/BottleOwnership/CourierBottleQueues";
+import OwnershipNotice, { useOwnershipNotice } from "../Components/BottleOwnership/OwnershipNotice";
 import api from "../api";
 import Container from "../Components/Container";
 import Div from "../Components/Div";
@@ -52,6 +54,7 @@ export default function CourierAggregatorPage() {
     const scrollPosition = useScrollPosition();
     const userData = useFetchUserData()
     const { id } = useParams();
+    const { notice: bottleNotice, showNotice: showBottleNotice } = useOwnershipNotice();
     const navigate = useNavigate();
     const [courier, setCourier] = useState(null);
     const [completedOrders, setCompletedOrders] = useState([]);
@@ -814,6 +817,12 @@ export default function CourierAggregatorPage() {
                     </div>
                 </div>
             </Li>
+            {userData?.role === "superAdmin" && (
+                <>
+                    <CourierBottleQueues courierId={id} onMessage={showBottleNotice} />
+                    <OwnershipNotice notice={bottleNotice} />
+                </>
+            )}
             <Div />
 
             <Div className="text-xl font-bold">Удаление курьера</Div>

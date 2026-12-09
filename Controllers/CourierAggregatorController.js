@@ -7,6 +7,7 @@ import AquaMarketHistory from "../Models/AquaMarketHistory.js";
 import User from "../Models/User.js";
 import { buildRealizedHistoryDocs } from "../utils/realizedBottles.js";
 import { allocateEmptyShortfall, buildShortfallHistoryDocs } from "../utils/orderEmptyBottles.js";
+import { allocateCollectedEmpties } from "../utils/bottleOwnership.js";
 import { FRANCHISEE_ROLE } from "../utils/departmentBottleLedger.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
@@ -1003,10 +1004,18 @@ export const completeOrderCourierAggregator = async (req, res) => {
         // Списываем доставленные бутыли из FIFO-очереди и собираем реализацию по аквамаркетам
         console.log(`[completeOrderCourierAggregator] orderId=${orderId} courierId=${courierId}: deducting delivered products b12=${products.b12 || 0} b19=${products.b19 || 0} from bottleQueue`);
         const realizationByMarket = deductBottleQueue(courier1.bottleQueue || [], products.b12 || 0, products.b19 || 0);
+        // Пустые от клиента — владельцам доставленных бутылей, сверх доставленного — цеху (utils/bottleOwnership.js)
+        const collectedEmpties = allocateCollectedEmpties({
+            updates: realizationByMarket.updates,
+            empties: { b12: emptyb12, b19: emptyb19 },
+        });
 
         await CourierAggregator.updateOne({_id: courierId}, {
             $pull: {
                 orders: { orderId }
+            },
+            $push: {
+                emptyQueue: { $each: collectedEmpties }
             },
             $set: {
                 order: nextOrder,
@@ -1028,7 +1037,8 @@ export const completeOrderCourierAggregator = async (req, res) => {
 
         // Увеличиваем "реализованные" у каждого затронутого аквамаркета
         for (const { aquaMarketId, b12, b19 } of realizationByMarket.updates) {
-            if (b12 > 0 || b19 > 0) {
+            // aquaMarketId = null — бутыли цеха, реализация аквамаркетам не засчитывается
+            if (aquaMarketId && (b12 > 0 || b19 > 0)) {
                 console.log(`[completeOrderCourierAggregator] orderId=${orderId}: incrementing realized bottles for aquaMarket=${aquaMarketId} by b12=${b12} b19=${b19}`);
                 await AquaMarket.updateOne(
                     { _id: aquaMarketId },

@@ -32,7 +32,7 @@ import {
 import { parseReportRange } from "../utils/bottleReport.js";
 import { loadBottleReport } from "../utils/bottleReportLoader.js";
 import Order from "../Models/Order.js";
-import { extraEmptiesMatch, toExtraEmptiesRow } from "../utils/orderEmptyBottles.js";
+import { shortfallOrdersMatch, toShortfallOrderRow } from "../utils/orderEmptyBottles.js";
 
 // Маппинг между франчайзи и курьерами по fullName
 const franchiseeCourierMapping = {
@@ -372,26 +372,43 @@ export const compensateFranchiseeBottles = async (req, res) => {
     }
 }
 
-const MAX_EXTRA_EMPTIES_ROWS = 300;
+const MAX_SHORTFALL_ROWS = 300;
 
-/** Заказы за период, где клиент вернул пустых больше, чем получил полных (суперадмин) */
-export const getExtraEmptiesOrders = async (req, res) => {
+/** Заказы за период, где клиент вернул пустых меньше, чем получил полных, ещё не просмотренные (суперадмин) */
+export const getEmptyShortfallOrders = async (req, res) => {
     try {
         const range = parseReportRange(req.body.startDate, req.body.endDate);
-        const orders = await Order.find(extraEmptiesMatch(range))
+        const orders = await Order.find(shortfallOrdersMatch(range))
             .select("_id deliveredTime products emptyBottles address.actual client franchisee courierAggregator")
             .populate("client", "fullName userName")
             .populate("franchisee", "fullName")
             .populate("courierAggregator", "fullName")
             .sort({ deliveredTime: -1 })
-            .limit(MAX_EXTRA_EMPTIES_ROWS + 1)
+            .limit(MAX_SHORTFALL_ROWS + 1)
             .lean();
 
-        const isTruncated = orders.length > MAX_EXTRA_EMPTIES_ROWS;
-        const rows = orders.slice(0, MAX_EXTRA_EMPTIES_ROWS).map(toExtraEmptiesRow);
+        const isTruncated = orders.length > MAX_SHORTFALL_ROWS;
+        const rows = orders.slice(0, MAX_SHORTFALL_ROWS).map(toShortfallOrderRow);
         return res.json({ success: true, orders: rows, isTruncated });
     } catch (error) {
-        return sendBottleError(res, error, "getExtraEmptiesOrders");
+        return sendBottleError(res, error, "getEmptyShortfallOrders");
+    }
+}
+
+/** «Просмотрено»: заказ пропадает из списка недостачи пустых (данные заказа не меняются) */
+export const markShortfallOrderReviewed = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.body.orderId)) throw new BottleInputError("Заказ не найден");
+        const result = await Order.updateOne(
+            { _id: req.body.orderId, shortfallReviewedAt: null },
+            { $set: { shortfallReviewedAt: new Date() } },
+        );
+        if (result.matchedCount === 0 && !(await Order.exists({ _id: req.body.orderId }))) {
+            return res.status(404).json({ success: false, message: "Заказ не найден" });
+        }
+        return res.json({ success: true });
+    } catch (error) {
+        return sendBottleError(res, error, "markShortfallOrderReviewed");
     }
 }
 

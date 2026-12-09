@@ -8,6 +8,8 @@ import jwt from "jsonwebtoken";
 import { getTodayAlmaty } from "../utils/dateUtils.js";
 import { parseAlmatyDayRange } from "../utils/almatyDateRange.js";
 import { ACCOUNTING_HISTORY_ACTIONS } from "../utils/orderEmptyBottles.js";
+import { incFor, parseBottlePair, stockFilter } from "../utils/aquaMarketStock.js";
+import { applyMarketExchange, revertExchange } from "../utils/bottleOwnershipStore.js";
 
 export const addAquaMarket = async (req, res) => {
     try {
@@ -260,42 +262,29 @@ export const aquaMarketAction = async (req, res) => {
             })
         }
 
-        if (actionType === "giving") {
-            await AquaMarket.updateOne({_id: aquaMarketId}, { $set: {
-                full: {
-                    b12: aquaMarket.full.b12 - Number(bottles.b12),
-                    b19: aquaMarket.full.b19 - Number(bottles.b19)
-                }
-            } })
-
-            const b12taken = Number(bottles.b12) || 0
-            const b19taken = Number(bottles.b19) || 0
-
-            const queueUpdate = {
-                $inc: {
-                    capacity12: b12taken,
-                    capacity19: b19taken
-                }
-            }
-            if (b12taken > 0 || b19taken > 0) {
-                queueUpdate.$push = {
-                    bottleQueue: {
-                        aquaMarketId: aquaMarket._id,
-                        franchiseeId: aquaMarket.franchisee,
-                        b12: b12taken,
-                        b19: b19taken
-                    }
-                }
-            }
-            console.log(`[aquaMarketAction] giving: courier=${courierAggregatorId} took from aquaMarket=${aquaMarketId} b12=${b12taken} b19=${b19taken} -> pushed to bottleQueue`)
-            await CourierAggregator.updateOne({_id: courierAggregatorId}, queueUpdate)
-        } else {
-            await AquaMarket.updateOne({_id: aquaMarketId}, { $set: {
-                empty: {
-                    b12: aquaMarket.empty.b12 + Number(bottles.b12),
-                    b19: aquaMarket.empty.b19 + Number(bottles.b19)
-                }
-            } })
+        // Склад + разбивка «чьи бутыли» (utils/bottleOwnershipStore.js): выдача полных — сначала чужие,
+        // приём пустых — из очереди пустых курьера. Сбой обновления курьера откатывает склад.
+        const pair = parseBottlePair(bottles, "Бутыли")
+        const isGiving = actionType === "giving"
+        const stockInc = isGiving ? incFor("full", pair, -1) : incFor("empty", pair, 1)
+        const { plan, undo } = await applyMarketExchange({
+            filter: isGiving ? stockFilter(aquaMarket._id, "full", pair) : { _id: aquaMarket._id },
+            inc: stockInc,
+            insufficientMessage: "Недостаточно полных бутылей на складе",
+            courier: courierAggregator,
+            ...(isGiving ? { giveFull: pair } : { receiveEmpty: pair }),
+        })
+        const counterInc = isGiving
+            ? { capacity12: pair.b12, capacity19: pair.b19 }
+            : { emptyBottles12: -pair.b12, emptyBottles19: -pair.b19 }
+        try {
+            await CourierAggregator.updateOne({ _id: courierAggregatorId }, {
+                $inc: counterInc,
+                $set: { bottleQueue: plan.bottleQueue, emptyQueue: plan.emptyQueue },
+            })
+        } catch (error) {
+            await revertExchange(undo)
+            throw error
         }
 
         const history = new AquaMarketHistory({
@@ -343,7 +332,10 @@ export const aquaMarketAction = async (req, res) => {
             message: "Действие успешно выполнено"
         })
     } catch (error) {
-        console.log(error);
+        if (error?.statusCode && error.statusCode < 500) {
+            return res.status(error.statusCode).json({ success: false, message: error.message })
+        }
+        console.error("[aquaMarketAction]", error);
         res.status(500).json({
             success: false,
             message: "Ошибка на стороне сервера"

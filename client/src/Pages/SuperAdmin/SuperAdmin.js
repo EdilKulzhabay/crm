@@ -7,7 +7,8 @@ import Li from "../../Components/Li";
 import LinkButton from "../../Components/LinkButton";
 import useCarWashCouponStats from "../../Components/CarWash/useCarWashCouponStats";
 import useFetchUserData from "../../customHooks/useFetchUserData";
-import ExtraEmptiesOrders from "../../Components/ExtraEmptiesOrders";
+import EmptyShortfallOrders from "../../Components/EmptyShortfallOrders";
+import LapsedClientsExportButton from "../../Components/LapsedClientsExportButton";
 
 export default function SuperAdmin() {
     const [info, setInfo] = useState({});
@@ -112,6 +113,15 @@ export default function SuperAdmin() {
                             <LinkButton href="/adminDenyVerificationClients">{info?.clientsWithDenyVerification || 0}</LinkButton>
                         </div>
                     </div>
+                </Li>
+                <Li>
+                    <div className="flex items-center flex-wrap gap-x-3">
+                        <div>Регистрации и авторизации клиентов:</div>
+                        <LinkButton href="/superAdminClientAuthStats">Перейти</LinkButton>
+                    </div>
+                </Li>
+                <Li>
+                    <LapsedClientsExportButton />
                 </Li>
                 <Li>
                     <div className="">
@@ -321,7 +331,7 @@ export default function SuperAdmin() {
                     <LinkButton color="green" href="/sendNotificationToClients">Отправить уведомление</LinkButton>
                 </div>
             </Div>
-            <ExtraEmptiesOrders />
+            <EmptyShortfallOrders />
             <Div />
         </Container>
     );

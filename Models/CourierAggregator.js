@@ -344,6 +344,16 @@ const CourierAggregatorSchema = new mongoose.Schema(
             }],
             default: []
         },
+        // Пустые на руках по владельцам (aquaMarketId = null — цех), см. utils/bottleOwnership.js
+        emptyQueue: {
+            type: [{
+                aquaMarketId: { type: mongoose.Schema.Types.ObjectId, ref: "AquaMarket", default: null },
+                franchiseeId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+                b12: { type: Number, default: 0 },
+                b19: { type: Number, default: 0 },
+            }],
+            default: []
+        },
         soldBootles: {
             kol: {
                 type: Number,
@@ -428,5 +438,8 @@ const CourierAggregatorSchema = new mongoose.Schema(
 )
 
 CourierAggregatorSchema.index({ deliveryPartner: 1 });
+// Сколько бутылей франчайзи у курьеров
+CourierAggregatorSchema.index({ "bottleQueue.franchiseeId": 1 });
+CourierAggregatorSchema.index({ "emptyQueue.franchiseeId": 1 });
 
 export default mongoose.model("CourierAggregator", CourierAggregatorSchema)

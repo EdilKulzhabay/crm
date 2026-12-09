@@ -11,6 +11,15 @@ import {
 const isInputError = (error) => error.statusCode === 400;
 
 describe("buildRealizedHistoryDocs", () => {
+    test("department bottles (no aquamarket) are not recorded", () => {
+        const docs = buildRealizedHistoryDocs({
+            updates: [{ aquaMarketId: null, franchiseeId: null, b12: 0, b19: 2 }],
+            orderId: "ord1",
+            courierId: "cr1",
+        });
+        assert.deepEqual(docs, []);
+    });
+
     test("one realized record per aquamarket with order, courier and franchisee", () => {
         const docs = buildRealizedHistoryDocs({
             updates: [{ aquaMarketId: "am1", franchiseeId: "fr1", b12: 0, b19: 3 }],

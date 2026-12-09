@@ -17,7 +17,8 @@ const HINT_ACTIONS = Object.freeze([REALIZED_ACTION, "giving", "receiving"]);
  */
 export function buildRealizedHistoryDocs({ updates, orderId, courierId }) {
     return updates
-        .filter(({ b12, b19 }) => b12 > 0 || b19 > 0)
+        // aquaMarketId = null — бутыли цеха (utils/bottleOwnership.js): реализация аквамаркетам не засчитывается
+        .filter(({ aquaMarketId, b12, b19 }) => aquaMarketId != null && (b12 > 0 || b19 > 0))
         .map(({ aquaMarketId, franchiseeId, b12, b19 }) => ({
             aquaMarket: aquaMarketId,
             actionType: REALIZED_ACTION,

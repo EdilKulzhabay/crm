@@ -18,6 +18,7 @@ import {
     MobileController,
     NotificationController,
     DepartmentController,
+    BottleOwnershipController,
     AnalyticsController,
     CourierAggregatorController,
     AquaMarketController,
@@ -40,6 +41,7 @@ import {
     CarWashAdminController,
     DeliveryPartnerController,
     DeliveryPartnerAdminController,
+    ClientActivityController,
 } from "./Controllers/index.js";
 import checkAuth from "./utils/checkAuth.js";
 import checkAdsApiKey from "./utils/checkAdsApiKey.js";
@@ -382,7 +384,17 @@ app.post("/setFranchiseeBottleLimit", checkAuth, requireSuperAdmin, DepartmentCo
 app.post("/getFranchiseeRealizationHint", checkAuth, requireSuperAdmin, DepartmentController.getFranchiseeRealizationHint)
 app.post("/getBottleReport", checkAuth, requireSuperAdmin, DepartmentController.getBottleReport)
 app.post("/compensateFranchiseeBottles", checkAuth, requireSuperAdmin, DepartmentController.compensateFranchiseeBottles)
-app.post("/getExtraEmptiesOrders", checkAuth, requireSuperAdmin, DepartmentController.getExtraEmptiesOrders)
+app.post("/getEmptyShortfallOrders", checkAuth, requireSuperAdmin, DepartmentController.getEmptyShortfallOrders)
+app.post("/markShortfallOrderReviewed", checkAuth, requireSuperAdmin, DepartmentController.markShortfallOrderReviewed)
+app.get("/getLapsedClientsAdmin", checkAuth, requireSuperAdmin, ClientActivityController.getLapsedClientsAdmin)
+app.post("/getClientAuthEventsAdmin", checkAuth, requireSuperAdmin, ClientActivityController.getClientAuthEventsAdmin)
+// Чьи бутыли где: курьеры и аквамаркеты (utils/bottleOwnership.js)
+app.post("/getBottleOwnersAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.getBottleOwnersAdmin)
+app.post("/getFranchiseeBottleLocations", checkAuth, requireSuperAdmin, BottleOwnershipController.getFranchiseeBottleLocations)
+app.post("/getCourierBottleQueuesAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.getCourierBottleQueuesAdmin)
+app.post("/setCourierBottleQueuesAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.setCourierBottleQueuesAdmin)
+app.post("/getAquaMarketForeignStockAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.getAquaMarketForeignStockAdmin)
+app.post("/setAquaMarketForeignStockAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.setAquaMarketForeignStockAdmin)
 app.post("/getDepartmentHistory", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentHistory)
 app.post("/getDepartmentInfo", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentInfo)
 app.post("/getDepartmentInfoFranchisee", checkAuth, requireSuperAdmin, DepartmentController.getDepartmentInfoFranchisee)
@@ -588,6 +600,7 @@ app.post("/toggleAquaMarketOnline", FAMobileController.toggleAquaMarketOnline)
 app.post("/franchiseeAquaMarketAction", FAMobileController.franchiseeAquaMarketAction)
 app.get("/getFranchiseeAquaMarketHistory", FAMobileController.getFranchiseeAquaMarketHistory)
 app.get("/getFranchiseeBottleReportMobile", FAMobileController.getFranchiseeBottleReportMobile)
+app.get("/getFranchiseeBottleLocationsMobile", FAMobileController.getFranchiseeBottleLocationsMobile)
 
 ///////FAQ
 app.post("/addFaq", FaqController.addFaq);

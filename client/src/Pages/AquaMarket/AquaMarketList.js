@@ -9,6 +9,8 @@ import MyButton from "../../Components/MyButton";
 import ChooseFranchiseeModal from "../../Components/ChooseFranchiseeModal";
 import ConfirmDeleteModal from "../../Components/ConfirmDeleteModal";
 import useScrollPosition from "../../customHooks/useScrollPosition";
+import AquaMarketForeignStock from "../../Components/BottleOwnership/AquaMarketForeignStock";
+import OwnershipNotice, { useOwnershipNotice } from "../../Components/BottleOwnership/OwnershipNotice";
 
 export default function AquaMarketList() {
     const userData = useFetchUserData();
@@ -17,6 +19,8 @@ export default function AquaMarketList() {
     const [franchiseeModal, setFranchiseeModal] = useState(false);
     const [assigningId, setAssigningId] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
+    const [stockOpenId, setStockOpenId] = useState(null);
+    const { notice, showNotice } = useOwnershipNotice();
 
     const fetchAquaMarkets = () => {
         if (userData?._id) {
@@ -89,7 +93,18 @@ export default function AquaMarketList() {
                                     <span className="text-red-400">Удалить</span>
                                 </MyButton>
                             )}
+                            {userData?.role === "superAdmin" && (
+                                <MyButton click={() => setStockOpenId(stockOpenId === aquaMarket._id ? null : aquaMarket._id)}>
+                                    Чьи бутыли
+                                </MyButton>
+                            )}
                         </div>
+                        {stockOpenId === aquaMarket._id && (
+                            <>
+                                <AquaMarketForeignStock aquaMarketId={aquaMarket._id} onMessage={showNotice} />
+                                <OwnershipNotice notice={notice} />
+                            </>
+                        )}
                     </Li>
                 );
             })}

@@ -89,6 +89,7 @@ import SuperAdminCarWashes from "./Pages/SuperAdmin/SuperAdminCarWashes";
 import CarWashLogin from "./Pages/CarWash/CarWashLogin";
 import CarWashMain from "./Pages/CarWash/CarWashMain";
 import SuperAdminDeliveryPartners from "./Pages/SuperAdmin/SuperAdminDeliveryPartners";
+import SuperAdminClientAuthStats from "./Pages/SuperAdmin/SuperAdminClientAuthStats";
 import DeliveryPartnerLogin from "./Pages/DeliveryPartner/DeliveryPartnerLogin";
 import DeliveryPartnerMain from "./Pages/DeliveryPartner/DeliveryPartnerMain";
 import DistributeOrders from "./Pages/DistributeOrders";
@@ -166,6 +167,7 @@ export const router = createBrowserRouter([
     { path: "/superAdminInvoices", element: <SuperAdminInvoices /> },
     { path: "/superAdminCarWashes", element: <SuperAdminCarWashes /> },
     { path: "/superAdminDeliveryPartners", element: <SuperAdminDeliveryPartners /> },
+    { path: "/superAdminClientAuthStats", element: <SuperAdminClientAuthStats /> },
     ////ADMINLINKS
     { path: "/admin", element: <AdminMain /> },
     { path: "/adminSettings", element: <AdminSettings /> },

@@ -1,9 +1,9 @@
 /**
  * Пустые бутыли при закрытии заказа курьером.
  * - Пустых меньше полных: клиент оставил себе тару франчайзи. Недостача записывается франчайзи,
- *   из чьего аквамаркета были полные (та же FIFO-раскладка, что и «реализовано»), и копится
+ *   из чьего аквамаркета были полные (по владельцам: доставлено − записанные им пустые), и копится
  *   в User.bottlesToCompensate — компания потом возмещает её операцией compensation.
- * - Пустых больше полных: клиент сдал лишнюю тару — такие заказы суперадмин видит отдельным списком.
+ * - Такие заказы суперадмин видит списком на главной CRM, пока не отметит «просмотрено».
  */
 
 import { REALIZED_ACTION } from "./realizedBottles.js";
@@ -16,23 +16,27 @@ const SIZES = Object.freeze(["b12", "b19"]);
 const count = (value) => Math.max(0, Number(value) || 0);
 
 /**
+ * Недостача по владельцам: доставлено из аквамаркета минус пустые, записанные этому владельцу.
+ * Пустые раскладываются FIFO так же, как в allocateCollectedEmpties (utils/bottleOwnership.js),
+ * поэтому «вернули» и «не вернули» по каждому владельцу в сумме дают доставленное.
  * @param {{ updates: Array<{aquaMarketId: unknown, franchiseeId?: unknown, b12: number, b19: number}>,
- *           delivered: {b12?: number, b19?: number}, empties: {b12?: number, b19?: number} }} params
- *   updates — раскладка доставленных бутылей по аквамаркетам (deductBottleQueue)
+ *           delivered?: {b12?: number, b19?: number}, empties: {b12?: number, b19?: number} }} params
+ *   updates — раскладка доставленных бутылей по аквамаркетам (deductBottleQueue);
+ *   delivered не нужен для расчёта (недостача считается только по бутылям из аквамаркетов), оставлен для вызывающих
  * @returns {Array<{aquaMarketId: unknown, franchiseeId: unknown, b12: number, b19: number}>}
  */
-export function allocateEmptyShortfall({ updates, delivered, empties }) {
-    const remaining = Object.fromEntries(SIZES.map((size) => [size, Math.max(0, count(delivered?.[size]) - count(empties?.[size]))]));
+export function allocateEmptyShortfall({ updates, empties }) {
+    const remainingEmpties = Object.fromEntries(SIZES.map((size) => [size, count(empties?.[size])]));
 
     return updates.flatMap((update) => {
-        const taken = Object.fromEntries(SIZES.map((size) => {
-            const amount = Math.min(remaining[size], count(update[size]));
-            remaining[size] -= amount;
-            return [size, amount];
+        const missing = Object.fromEntries(SIZES.map((size) => {
+            const returned = Math.min(remainingEmpties[size], count(update[size]));
+            remainingEmpties[size] -= returned;
+            return [size, count(update[size]) - returned];
         }));
-        const hasShortfall = taken.b12 > 0 || taken.b19 > 0;
-        return hasShortfall && update.franchiseeId
-            ? [{ aquaMarketId: update.aquaMarketId, franchiseeId: update.franchiseeId, ...taken }]
+        const hasShortfall = missing.b12 > 0 || missing.b19 > 0;
+        return hasShortfall && update.aquaMarketId && update.franchiseeId
+            ? [{ aquaMarketId: update.aquaMarketId, franchiseeId: update.franchiseeId, ...missing }]
             : [];
     });
 }
@@ -49,23 +53,24 @@ export function buildShortfallHistoryDocs({ allocations, orderId, courierId }) {
     }));
 }
 
-const emptiesExceed = (size) => ({
-    $gt: [{ $ifNull: [`$emptyBottles.${size}`, 0] }, { $ifNull: [`$products.${size}`, 0] }],
+const emptiesFewer = (size) => ({
+    $lt: [{ $ifNull: [`$emptyBottles.${size}`, 0] }, { $ifNull: [`$products.${size}`, 0] }],
 });
 
-/** Фильтр Order: доставленные за период, где хоть по одному объёму пустых вернули больше полных */
-export function extraEmptiesMatch({ start, end }) {
+/** Фильтр Order: доставленные за период, ещё не просмотренные, где хоть по одному объёму пустых вернули меньше полных */
+export function shortfallOrdersMatch({ start, end }) {
     return {
         status: "delivered",
         deliveredTime: { $gte: start, $lte: end },
-        $expr: { $or: SIZES.map(emptiesExceed) },
+        shortfallReviewedAt: null,
+        $expr: { $or: SIZES.map(emptiesFewer) },
     };
 }
 
 const pairOf = (value) => ({ b12: count(value?.b12), b19: count(value?.b19) });
 
 /** Строка списка для CRM (order — lean-документ с populate client/franchisee/courierAggregator) */
-export function toExtraEmptiesRow(order) {
+export function toShortfallOrderRow(order) {
     const full = pairOf(order.products);
     const empty = pairOf(order.emptyBottles);
     return {
@@ -77,6 +82,6 @@ export function toExtraEmptiesRow(order) {
         address: order.address?.actual || "",
         full,
         empty,
-        extra: { b12: Math.max(0, empty.b12 - full.b12), b19: Math.max(0, empty.b19 - full.b19) },
+        missing: { b12: Math.max(0, full.b12 - empty.b12), b19: Math.max(0, full.b19 - empty.b19) },
     };
 }

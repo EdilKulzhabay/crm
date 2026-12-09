@@ -69,8 +69,21 @@ export function isHiddenFromPartner(client, rhythm) {
  */
 export async function loadClientsRhythm(clientIds, today) {
     if (clientIds.length === 0) return new Map();
+    return aggregateClientsRhythm({ client: { $in: clientIds } }, today);
+}
+
+/**
+ * Ритм всех клиентов, у которых есть доставленные или активные заказы (отчёт CRM
+ * «Клиенты, переставшие заказывать воду»). Тот же расчёт, что у партнёров.
+ * @returns {Promise<Map<string, ReturnType<typeof clientRhythm>>>}
+ */
+export function loadAllClientsRhythm(today) {
+    return aggregateClientsRhythm({ client: { $ne: null } }, today);
+}
+
+async function aggregateClientsRhythm(clientMatch, today) {
     const rows = await Order.aggregate([
-        { $match: { client: { $in: clientIds }, status: { $in: ["delivered", ...ACTIVE_ORDER_STATUSES] } } },
+        { $match: { ...clientMatch, status: { $in: ["delivered", ...ACTIVE_ORDER_STATUSES] } } },
         // $push в $group сохраняет порядок после $sort: дни доставки — от новых к старым
         { $sort: { client: 1, "date.d": -1 } },
         {
