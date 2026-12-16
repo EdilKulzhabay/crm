@@ -46,9 +46,14 @@ try {
     const data = await res.json().catch(() => ({}));
     const code = data.errorCode || "—";
     console.log(`Ответ банка: HTTP ${res.status}, errorCode ${code}`);
-    console.log(code === "InvalidLogin"
-        ? "ИТОГ: банк НЕ принимает логин/пароль из этого .env"
-        : "ИТОГ: логин/пароль приняты (ошибка про заказ — это нормально)");
+    if (code === "InvalidLogin") {
+        console.log("ИТОГ: банк НЕ принимает логин/пароль из этого .env");
+    } else if (res.status === 404 || code === "ServiceError") {
+        // Банк не дошёл до проверки логина — по такому ответу ничего сказать нельзя
+        console.log("ИТОГ: проверить логин этим запросом не удалось — проверьте оплатой на 100 ₸ в приложении");
+    } else {
+        console.log("ИТОГ: логин/пароль приняты (ошибка про заказ — это нормально)");
+    }
 } catch (error) {
     console.log("Банк недоступен с этого сервера:", error?.message || error);
 }
