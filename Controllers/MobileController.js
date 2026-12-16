@@ -45,6 +45,7 @@ import { recalculateCourierAggregatorRating } from "../utils/courierRating.js";
 import { parseDeviceId } from "../calls/callPolicy.js";
 import { issueClientSession, refreshClientSession, revokeClientSession, RefreshRejectedError } from "../utils/clientSessions.js";
 import { recordClientAuthEvent } from "../utils/clientAuthEvents.js";
+import { clientAllowsNegativeWallet } from "../utils/clientWallet.js";
 
 /** Строка для счёта; старые документы могли хранить вложенный объект */
 function normalizeInvoiceLegalData(raw) {
@@ -889,6 +890,8 @@ async function buildClientData(c) {
         price12: c.price12,
         price19: c.price19,
         paymentMethod: c.paymentMethod,
+        // Постоплата: приложение не требует пополнения, баланс и бутыли уходят в минус
+        allowNegativeWallet: clientAllowsNegativeWallet(c),
         paidBootlesFor19: c.paidBootlesFor19,
         paidBootlesFor12: c.paidBootlesFor12,
         doesItTake19Bottles: c.doesItTake19Bottles,
@@ -1673,10 +1676,12 @@ async function createClientOrderCoreUnlocked({
             };
         }
         paymentMethod = client.paymentMethod;
-        if (paymentMethod === "balance" && Number(client.balance) < sum) {
+        // Постоплата — нехватка не блокирует заказ, списание ниже уводит баланс/бутыли в минус
+        const allowsNegative = clientAllowsNegativeWallet(client);
+        if (!allowsNegative && paymentMethod === "balance" && Number(client.balance) < sum) {
             return { success: false, status: 400, message: "Недостаточно средств на балансе" };
         }
-        if (paymentMethod === "coupon") {
+        if (paymentMethod === "coupon" && !allowsNegative) {
             if (
                 Number(products.b12) > Number(client.paidBootlesFor12 || 0) ||
                 Number(products.b19) > Number(client.paidBootlesFor19 || 0)

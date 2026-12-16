@@ -27,9 +27,8 @@ const formatAlmatyTime = (date) =>
     date.toLocaleString("ru-RU", { timeZone: ALMATY_TIME_ZONE, dateStyle: "short", timeStyle: "short" });
 
 /**
- * HTML-сообщение для группы. Код в <code> — копируется одним нажатием.
- * Ссылка на чат — видимым текстом https://wa.me/<номер>: если спрятать её под «+7…»,
- * Telegram распознаёт текст как телефон и по нажатию предлагает звонок, а не WhatsApp.
+ * HTML-сообщение для группы. Код в <code> — копируется одним нажатием,
+ * номер — ссылка wa.me, чтобы сразу открыть чат с клиентом.
  * @param {{ phoneNorm: string, code: string, purpose: string, sentAt?: Date }} params
  * @returns {string}
  */
@@ -37,8 +36,7 @@ export function buildOtpMessage({ phoneNorm, code, purpose, sentAt = new Date() 
     const purposeLabel = OTP_PURPOSE_LABELS[purpose] || purpose;
     return [
         `🔐 Код: <code>${escapeHtml(code)}</code>`,
-        `Телефон: +${phoneNorm}`,
-        `WhatsApp: https://wa.me/${phoneNorm}`,
+        `Телефон: <a href="https://wa.me/${phoneNorm}">+${phoneNorm}</a>`,
         `Назначение: ${escapeHtml(purposeLabel)}`,
         `Время: ${formatAlmatyTime(sentAt)}`,
     ].join("\n");
