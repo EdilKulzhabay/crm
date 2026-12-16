@@ -13,11 +13,20 @@ import Client from "../Models/Client.js";
  * Refresh-токен одноразовый (ротация при каждом обновлении). Если ответ с новой парой
  * потерялся в сети, приложение повторит запрос со старым токеном — его принимаем ещё
  * REFRESH_GRACE_MS после ротации, но не продлеваем это окно повторными обменами.
+ * Окно длинное намеренно: приложение повторяет обмен не сразу, а при следующем запуске
+ * или отказе сервера — с окном в 2 минуты потерянный ответ выкидывал клиента из аккаунта.
+ *
+ * Токены старого формата (до сессий по устройствам, без `jti`) принимаются один раз
+ * независимо от срока и от `Client.refreshToken`: раньше приложение токены не обновляло,
+ * и у большинства клиентов они к выходу сессий уже истекли или были перезаписаны входом
+ * на другом телефоне — без этого обновление приложения выкидывало их из аккаунта.
  */
 
 export const CLIENT_TOKEN_TTL = "30d";
+/** Refresh живёт дольше access: клиент, не открывавший приложение месяц, не должен выходить */
+export const CLIENT_REFRESH_TOKEN_TTL = "180d";
 export const MAX_CLIENT_SESSIONS = 10;
-export const REFRESH_GRACE_MS = 2 * 60 * 1000;
+export const REFRESH_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SAVE_ATTEMPTS = 3;
 const ACTIVE_CLIENT_STATUS = "active";
 
@@ -58,6 +67,17 @@ export function findSession(sessions, tokenHash, now) {
     return previous === -1 ? null : { index: previous, isPrevious: true };
 }
 
+/** Старый формат: выдан до сессий по устройствам, все новые токены подписываются с `jti` */
+export function isLegacyRefreshToken(decoded) {
+    return !decoded?.jti;
+}
+
+/** Старый токен уже обменян: из него создана сессия */
+export function isLegacyTokenRedeemed(sessions, tokenHash) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    return list.some((session) => session?.legacyHash === tokenHash);
+}
+
 /** Последние по использованию MAX_CLIENT_SESSIONS устройств */
 function capSessions(sessions) {
     return [...sessions]
@@ -69,6 +89,20 @@ export function addSession(sessions, tokenHash, now) {
     const date = new Date(now);
     const list = Array.isArray(sessions) ? sessions : [];
     return capSessions([...list, { hash: tokenHash, createdAt: date, lastUsedAt: date }]);
+}
+
+/**
+ * Сессия из токена старого формата. Предъявленный токен становится `previousHash`, чтобы
+ * повтор при потерянном ответе прошёл в окне REFRESH_GRACE_MS, а `legacyHash` не даёт
+ * обменять его второй раз после окна.
+ */
+export function addLegacySession(sessions, newHash, legacyHash, now) {
+    const date = new Date(now);
+    const list = Array.isArray(sessions) ? sessions : [];
+    return capSessions([
+        ...list,
+        { hash: newHash, previousHash: legacyHash, rotatedAt: date, legacyHash, createdAt: date, lastUsedAt: date },
+    ]);
 }
 
 /**
@@ -109,7 +143,7 @@ function signTokens(clientId) {
             jwtid: crypto.randomUUID(),
         }),
         refreshToken: jwt.sign(payload, process.env.SecretKeyRefresh, {
-            expiresIn: CLIENT_TOKEN_TTL,
+            expiresIn: CLIENT_REFRESH_TOKEN_TTL,
             jwtid: crypto.randomUUID(),
         }),
     };
@@ -157,17 +191,31 @@ export async function issueClientSession(clientId) {
 }
 
 /**
- * Обмен refresh-токена на новую пару. Старый одиночный `Client.refreshToken` (выдан до
- * сессий по устройствам) принимается один раз и превращается в сессию.
+ * Подпись проверяем всегда. Срок — только у токенов нового формата: старые выдавались
+ * на 30 дней без обновления и почти все уже истекли (см. описание модуля).
+ */
+function verifyRefreshToken(refreshToken) {
+    try {
+        const decoded = jwt.verify(refreshToken, process.env.SecretKeyRefresh, { ignoreExpiration: true });
+        if (!isLegacyRefreshToken(decoded) && decoded.exp && decoded.exp * 1000 < Date.now()) {
+            throw new RefreshRejectedError("EXPIRED");
+        }
+        return decoded;
+    } catch (error) {
+        if (error instanceof RefreshRejectedError) {
+            throw error;
+        }
+        throw new RefreshRejectedError("INVALID");
+    }
+}
+
+/**
+ * Обмен refresh-токена на новую пару. Токен старого формата (выдан до сессий по
+ * устройствам) принимается один раз и превращается в сессию.
  * @throws {RefreshRejectedError} токен недействителен — приложению нужно войти заново
  */
 export async function refreshClientSession(refreshToken) {
-    let decoded;
-    try {
-        decoded = jwt.verify(refreshToken, process.env.SecretKeyRefresh);
-    } catch (error) {
-        throw new RefreshRejectedError(error.name === "TokenExpiredError" ? "EXPIRED" : "INVALID");
-    }
+    const decoded = verifyRefreshToken(refreshToken);
     const clientId = clientIdFromPayload(decoded);
     if (!clientId) {
         throw new RefreshRejectedError("INVALID");
@@ -185,8 +233,11 @@ export async function refreshClientSession(refreshToken) {
         if (match) {
             return { sessions: rotateSession(client.refreshSessions, match, newHash, presentedHash, now) };
         }
-        if (client.refreshToken && client.refreshToken === refreshToken) {
-            return { sessions: addSession(client.refreshSessions, newHash, now), extra: { refreshToken: null } };
+        if (isLegacyRefreshToken(decoded) && !isLegacyTokenRedeemed(client.refreshSessions, presentedHash)) {
+            return {
+                sessions: addLegacySession(client.refreshSessions, newHash, presentedHash, now),
+                extra: client.refreshToken === refreshToken ? { refreshToken: null } : {},
+            };
         }
         throw new RefreshRejectedError("UNKNOWN_SESSION");
     });

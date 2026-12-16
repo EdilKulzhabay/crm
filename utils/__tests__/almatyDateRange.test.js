@@ -17,3 +17,22 @@ describe("parseAlmatyDayRange", () => {
         assert.equal(parseAlmatyDayRange("2026-13-40", "2026-13-41"), null);
     });
 });
+
+describe("clientsCreatedAtRange", async () => {
+    const { clientsCreatedAtRange } = await import("../almatyDateRange.js");
+    const now = new Date("2026-12-15T10:00:00.000Z");
+
+    test("end day is included up to 23:59:59.999 Almaty", () => {
+        const range = clientsCreatedAtRange("2026-12-01", "2026-12-15", now);
+        assert.equal(range.$gte.toISOString(), "2026-11-30T19:00:00.000Z");
+        assert.equal(range.$lte.toISOString(), "2026-12-15T18:59:59.999Z");
+    });
+
+    test("empty or partial dates fall back to defaults", () => {
+        for (const [start, end] of [["", ""], [undefined, undefined], ["2026-1", "2026-12-1"]]) {
+            const range = clientsCreatedAtRange(start, end, now);
+            assert.equal(range.$gte.toISOString(), "2023-12-31T19:00:00.000Z");
+            assert.equal(range.$lte, now);
+        }
+    });
+});

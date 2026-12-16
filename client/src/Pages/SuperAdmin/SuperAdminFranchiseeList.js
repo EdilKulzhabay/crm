@@ -13,6 +13,8 @@ export default function SuperAdminFranchiseeList() {
     const userData = useFetchUserData();
     const [search, setSearch] = useState("");
     const [franchisees, setFranchisees] = useState([]);
+    // Заблокированные скрыты во всех списках CRM; здесь их можно показать, чтобы разблокировать
+    const [showBlocked, setShowBlocked] = useState(false);
 
     const [open, setOpen] = useState(false);
     const [message, setMessage] = useState("");
@@ -32,7 +34,7 @@ export default function SuperAdminFranchiseeList() {
     const searchFrinchisee = () => {
         api.post(
             "/searchFrinchisee",
-            { str: search },
+            { str: search, includeBlocked: showBlocked },
             {
                 headers: { "Content-Type": "application/json" },
             }
@@ -50,11 +52,11 @@ export default function SuperAdminFranchiseeList() {
 
     const getAllFranchisee = () => {
         api.get("/getAllFranchisee", {
+            params: showBlocked ? { includeBlocked: 1 } : {},
             headers: { "Content-Type": "application/json" },
         })
             .then(({ data }) => {
                 setFranchisees(data.franchisees);
-                console.log(data.franchisees);
             })
             .catch((e) => {
                 console.log(e.response.data.message);
@@ -62,8 +64,13 @@ export default function SuperAdminFranchiseeList() {
     };
 
     useEffect(() => {
-        getAllFranchisee();
-    }, []);
+        if (search) {
+            searchFrinchisee();
+        } else {
+            getAllFranchisee();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showBlocked]);
 
     const toggleStatus = (franchisee) => {
         if (franchisee.status === "active") {
@@ -139,6 +146,16 @@ export default function SuperAdminFranchiseeList() {
             <Div />
             <Div>
                 <div>Список франчайзи:</div>
+            </Div>
+            <Div>
+                <label className="flex items-center gap-x-2 cursor-pointer">
+                    <input
+                        type="checkbox"
+                        checked={showBlocked}
+                        onChange={(e) => setShowBlocked(e.target.checked)}
+                    />
+                    <span>Показать заблокированных</span>
+                </label>
             </Div>
 
             {franchisees.length > 0 &&

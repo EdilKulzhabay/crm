@@ -19,3 +19,22 @@ export function parseAlmatyDayRange(startDay, endDay) {
     }
     return { start, end };
 }
+
+/** Начало периода по умолчанию для фильтра «Дата регистрации» в списке клиентов */
+export const CLIENTS_DEFAULT_START_DAY = "2024-01-01";
+
+/**
+ * Период регистрации клиентов для списка и выгрузки CRM: дни Алматы, оба конца включительно.
+ * Пустая или недописанная дата — значение по умолчанию: начало — CLIENTS_DEFAULT_START_DAY, конец — сейчас.
+ * @param {unknown} startDay
+ * @param {unknown} endDay
+ * @param {Date} [now]
+ * @returns {{ $gte: Date, $lte: Date }}
+ */
+export function clientsCreatedAtRange(startDay, endDay, now = new Date()) {
+    const start = DAY_PATTERN.test(String(startDay)) ? startDay : CLIENTS_DEFAULT_START_DAY;
+    const end = DAY_PATTERN.test(String(endDay))
+        ? new Date(`${endDay}T23:59:59.999${ALMATY_UTC_OFFSET}`)
+        : now;
+    return { $gte: new Date(`${start}T00:00:00.000${ALMATY_UTC_OFFSET}`), $lte: end };
+}

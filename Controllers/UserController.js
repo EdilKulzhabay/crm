@@ -5,6 +5,7 @@ import Courier from "../Models/Courier.js";
 import Department from "../Models/Department.js";
 import Client from "../Models/Client.js";
 import Order from "../Models/Order.js";
+import { franchiseeListFilter, notBlockedFranchiseeFilter } from "../utils/franchiseeFilter.js";
 
 export const register = async (req, res) => {
     try {
@@ -195,7 +196,7 @@ export const getMe = async (req, res) => {
 
 export const getAllFranchisee = async (req, res) => {
     try {
-        const franchisees = await User.find({role: "admin"}).select("-password").lean();
+        const franchisees = await User.find(franchiseeListFilter(req.query.includeBlocked)).select("-password").lean();
 
         if (!franchisees) {
             return res.status(409).json({
@@ -214,7 +215,7 @@ export const getAllFranchisee = async (req, res) => {
 
 export const getAllFranchiseeforChangeClientFranchisee = async (req, res) => {
     try {
-        const franchisees = await User.find().select("-password").lean();
+        const franchisees = await User.find(notBlockedFranchiseeFilter()).select("-password").lean();
 
         if (!franchisees) {
             return res.status(409).json({
@@ -317,7 +318,7 @@ export const deleteFranchisee = async (req, res) => {
 
 export const searchFrinchisee = async (req, res) => {
     try {
-        const { str } = req.body;
+        const { str, includeBlocked } = req.body;
 
         if (!str) {
             return res.status(400).json({
@@ -327,13 +328,13 @@ export const searchFrinchisee = async (req, res) => {
 
         const regex = new RegExp(str, "i"); // "i" делает поиск без учета регистра
         const franchisees = await User.find({
-            role: "admin",
+            ...franchiseeListFilter(includeBlocked),
             $or: [
                 { userName: { $regex: regex } },
                 { fullName: { $regex: regex } },
                 { mail: { $regex: regex } },
             ],
-        });
+        }).select("-password").lean();
 
         res.json({ franchisees });
     } catch (error) {

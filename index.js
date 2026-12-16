@@ -42,6 +42,7 @@ import {
     DeliveryPartnerController,
     DeliveryPartnerAdminController,
     ClientActivityController,
+    VodoleyController,
 } from "./Controllers/index.js";
 import checkAuth from "./utils/checkAuth.js";
 import checkAdsApiKey from "./utils/checkAdsApiKey.js";
@@ -73,6 +74,7 @@ import {
 } from "./whatsApp/waWebClient.js";
 import { startCourierIdleOfflineCheck } from "./utils/courierIdleOfflineCheck.js";
 import { startBankStatementSync } from "./utils/bankStatementSync.js";
+import { startForteSessionsWatcher } from "./utils/forteSessionsWatcher.js";
 import { initCalls } from "./calls/index.js";
 
 // Импортируем функцию оптимизации маршрутов
@@ -290,6 +292,7 @@ app.get("/getFreeInfo", checkAuth, ClientController.getFreeInfo);
 app.post("/getDenyVerfifcation", checkAuth, ClientController.getDenyVerfifcation);
 app.post("/addClient", ClientController.addClient);
 app.post("/getClients", checkAuth, ClientController.getClients);
+app.get("/getClientSources", checkAuth, ClientController.getClientSources);
 app.post("/searchClient", checkAuth, ClientController.searchClient);
 app.post("/deleteClient", ClientController.deleteClient);
 app.post("/deleteClientAdmin", ClientController.deleteClientAdmin);
@@ -388,6 +391,13 @@ app.post("/getEmptyShortfallOrders", checkAuth, requireSuperAdmin, DepartmentCon
 app.post("/markShortfallOrderReviewed", checkAuth, requireSuperAdmin, DepartmentController.markShortfallOrderReviewed)
 app.get("/getLapsedClientsAdmin", checkAuth, requireSuperAdmin, ClientActivityController.getLapsedClientsAdmin)
 app.post("/getClientAuthEventsAdmin", checkAuth, requireSuperAdmin, ClientActivityController.getClientAuthEventsAdmin)
+// Vodoley: заказы из их выдачи и их база клиентов (utils/vodoleyOrdersSync.js, utils/vodoleyClientsImport.js)
+const uploadVodoleyClients = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+app.post("/syncVodoleyOrdersAdmin", checkAuth, requireSuperAdmin, VodoleyController.syncVodoleyOrdersAdmin)
+app.post("/getVodoleyOrdersAdmin", checkAuth, requireSuperAdmin, VodoleyController.getVodoleyOrdersAdmin)
+app.post("/deleteVodoleyTestOrdersAdmin", checkAuth, requireSuperAdmin, VodoleyController.deleteVodoleyTestOrdersAdmin)
+app.post("/importVodoleyClientsAdmin", checkAuth, requireSuperAdmin, uploadVodoleyClients.single("file"), VodoleyController.importVodoleyClientsAdmin)
+app.post("/getVodoleyClientsAdmin", checkAuth, requireSuperAdmin, VodoleyController.getVodoleyClientsAdmin)
 // Чьи бутыли где: курьеры и аквамаркеты (utils/bottleOwnership.js)
 app.post("/getBottleOwnersAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.getBottleOwnersAdmin)
 app.post("/getFranchiseeBottleLocations", checkAuth, requireSuperAdmin, BottleOwnershipController.getFranchiseeBottleLocations)
@@ -667,6 +677,7 @@ server.listen(process.env.PORT, () => {
     startCourierIdleOfflineCheck();
     startPartnerLapseCheck();
     startBankStatementSync();
+    startForteSessionsWatcher();
 
     // if (process.env.WHATSAPP_WEB_AUTOSTART !== "false") {
     //     console.log(

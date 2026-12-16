@@ -11,6 +11,7 @@ const {
     refreshClientSession,
     revokeClientSession,
     RefreshRejectedError,
+    REFRESH_GRACE_MS,
 } = await import("../clientSessions.js");
 
 const CLIENT_ID = "65f000000000000000000001";
@@ -69,7 +70,7 @@ describe("сессии клиента", () => {
         const first = await issueClientSession(CLIENT_ID);
         await refreshClientSession(first.refreshToken);
 
-        t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3 * 60 * 1000 });
+        t.mock.timers.enable({ apis: ["Date"], now: Date.now() + REFRESH_GRACE_MS + 60 * 1000 });
         await assert.rejects(refreshClientSession(first.refreshToken), (error) => {
             return error instanceof RefreshRejectedError && error.reason === "UNKNOWN_SESSION";
         });
@@ -90,7 +91,10 @@ describe("сессии клиента", () => {
 
     test("просроченный и поддельный токены отклоняются без обращения к базе", async () => {
         useInMemoryClient({ _id: CLIENT_ID, status: "active" });
-        const expired = jwt.sign({ client: CLIENT_ID }, process.env.SecretKeyRefresh, { expiresIn: -1 });
+        const expired = jwt.sign({ client: CLIENT_ID }, process.env.SecretKeyRefresh, {
+            expiresIn: -1,
+            jwtid: "new-format",
+        });
         await assert.rejects(refreshClientSession(expired), { reason: "EXPIRED" });
         await assert.rejects(refreshClientSession("not-a-jwt"), { reason: "INVALID" });
         assert.equal(Client.findById.mock.callCount(), 0);
@@ -106,6 +110,54 @@ describe("сессии клиента", () => {
         assert.equal(read().status, "active");
         await assert.rejects(refreshClientSession(phone1.refreshToken), { reason: "UNKNOWN_SESSION" });
         await refreshClientSession(phone2.refreshToken);
+    });
+
+    test("старый токен, не совпадающий с Client.refreshToken (вход на другом телефоне), принимается", async () => {
+        const read = useInMemoryClient({ _id: CLIENT_ID, status: "active", refreshToken: "другой-токен" });
+        const tokens = await refreshClientSession(legacyRefresh());
+        assert.ok(tokens.refreshToken);
+        assert.equal(read().refreshSessions.length, 1);
+        assert.equal(read().refreshToken, "другой-токен");
+    });
+
+    test("истёкший старый токен с верной подписью принимается", async () => {
+        useInMemoryClient({ _id: CLIENT_ID, status: "active" });
+        const expiredLegacy = jwt.sign({ client: CLIENT_ID }, process.env.SecretKeyRefresh, { expiresIn: -1 });
+        const tokens = await refreshClientSession(expiredLegacy);
+        assert.ok(tokens.accessToken);
+    });
+
+    test("старый токен с чужой подписью отклоняется", async () => {
+        useInMemoryClient({ _id: CLIENT_ID, status: "active" });
+        const forged = jwt.sign({ client: CLIENT_ID }, "чужой-ключ", { expiresIn: "30d" });
+        await assert.rejects(refreshClientSession(forged), { reason: "INVALID" });
+    });
+
+    test("старый токен обменивается только один раз (после окна повтора)", async (t) => {
+        useInMemoryClient({ _id: CLIENT_ID, status: "active" });
+        const legacy = legacyRefresh();
+        await refreshClientSession(legacy);
+
+        t.mock.timers.enable({ apis: ["Date"], now: Date.now() + REFRESH_GRACE_MS + 60 * 1000 });
+        await assert.rejects(refreshClientSession(legacy), { reason: "UNKNOWN_SESSION" });
+    });
+
+    test("повтор старого токена при потерянном ответе проходит в окне", async () => {
+        const read = useInMemoryClient({ _id: CLIENT_ID, status: "active" });
+        const legacy = legacyRefresh();
+        await refreshClientSession(legacy);
+        const retried = await refreshClientSession(legacy);
+        assert.ok(retried.refreshToken);
+        assert.equal(read().refreshSessions.length, 1);
+        await refreshClientSession(retried.refreshToken);
+    });
+
+    test("новый refresh-токен живёт дольше access-токена", async () => {
+        useInMemoryClient({ _id: CLIENT_ID, status: "active" });
+        const { accessToken, refreshToken } = await issueClientSession(CLIENT_ID);
+        const access = jwt.decode(accessToken);
+        const refresh = jwt.decode(refreshToken);
+        assert.ok(refresh.exp - refresh.iat > access.exp - access.iat);
     });
 
     test("выход с мусором вместо токена ничего не трогает", async () => {

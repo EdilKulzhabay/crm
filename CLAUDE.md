@@ -141,6 +141,7 @@ PORT=               # Порт сервера
 
 ## Важно
 
+- Заблокированные франчайзи (`User.role: "admin"`, `status` ≠ `"active"`) скрыты во всех списках CRM — `utils/franchiseeFilter.js` (`/getAllFranchisee`, `/searchFrinchisee`, `/getAllFranchiseeforChangeClientFranchisee`, аналитика по франчайзи, сводка цеха, отчёт по бутылям). Только «Управление франчайзи» может показать их (`includeBlocked`), чтобы разблокировать.
 - `PaymentSession.js` — управление сессиями оплаты
 - `updateOrderCoordinates.js` — обновление координат заказов
 - `cleanup_duplicates.js` — очистка дубликатов
@@ -314,3 +315,29 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - Регистрации и авторизации: журнал `ClientAuthEvent {client, type: register|login, method: otp|password, phone, mail}` пишется в `clientRegister`, `clientLogin`, `clientLoginOtp` (`utils/clientAuthEvents.js#recordClientAuthEvent`, никогда не бросает). `phone` — номер, по которому был вход (может быть дополнительным). События — только с момента выкатки.
 - Страница `/superAdminClientAuthStats` → `POST /getClientAuthEventsAdmin {startDate, endDate, type?: all|register|login, page?}`: итоги за период, список по 100 с кнопкой «Перейти» на `/ClientPage/:id`. Период — дни Алматы, до 366 дней.
 - Тесты: `npm run test:partner` (`utils/__tests__/clientActivityReports.test.js`).
+
+## Оплата картой через ForteBank e-Commerce (тест, PayPlus остаётся основным)
+
+- Кнопка «Оплата через Forte» в клиентском приложении (`TopUpMethod: 'forte'` — шторка способов `TopUpSheets.tsx` и «Проверить заказ» `CheckoutSheet.tsx`) открывает тот же `PaymentWebView` с `provider="forte"`. «Банковская карта» по-прежнему PayPlus.
+- `POST /api/payment/forte/widget-config {amount}` (`checkAuth` + `checkRole(["client"])`, клиент из токена; 100–500 000 ₸) → CreateOrder в банке, `PaymentSession {orderId: "FB…", provider: "forte", forteOrderId, fortePassword (select: false)}` → `{ success, paymentUrl, orderId }`.
+- Вебхука у Forte нет. Статус спрашиваем через getOrder (`utils/forteSync.js#syncForteSession`) из трёх мест: `GET /api/payment/forte/return?orderId=` (сюда банк возвращает клиента: success/error-редирект или страница «Проверяем оплату» с обновлением каждые 3 с до ~2 мин), `GET /api/payment/session-status` (опрос приложения, банк — не чаще раза в 3 с) и cron `utils/forteSessionsWatcher.js` (каждые 2 мин, pending старше 1 мин; через 24 ч — `fail`).
+- Зачисление: атомарно `pending → success`, затем `$inc` баланса суммой сессии, `ClientPayment` (`sessionOrderId: FB…`, в истории — «карта»), push `balanceTopUpSuccess`. Сумма/валюта банка не совпала с сессией — не зачисляется и остаётся pending (ошибка в лог, разбор вручную).
+- Клиент API — `utils/forteClient.js`. Env: `FORTE_API_URL`, `FORTE_HPP_URL`, `FORTE_LOGIN` (`TerminalSys/<login>`), `FORTE_PASSWORD`, `FORTE_REDIRECT_URL`. Без логина/пароля кнопка отвечает 503, cron выключен. Документация банка и вопросы к нему — `../Forte_Payment_Integration.md`.
+- Тесты: `npm run test:partner` (`utils/__tests__/forte.test.js`).
+
+## Vodoley: заказы и база клиентов (`VodoleyController`, суперадмин)
+
+- Заказы: главная суперадмина → «Vodoley: Заказы» (`/superAdminVodoleyOrders`). Кнопка «Получить заказы» → `POST /syncVodoleyOrdersAdmin` → один `GET https://crm.vodoley.kz/api/partner/v1/orders?after=<nextAfter>` (`utils/vodoleyApi.js`). Ключ — только `Authorization: Bearer`, env `VODOLEY_API_KEY` (+ `VODOLEY_API_URL`); Vodoley пускает только с нашего сервера 185.146.3.110, с локальной машины будет 403.
+- `utils/vodoleyOrdersSync.js`: сначала заказы (upsert по `orderNo`, только если пришёл больший `seq`; повтор старой версии — E11000, пропускается), потом `next_after` в `VodoleySyncState {key: "orders"}`. Не чаще раза в 10 с (`nextAllowedAt`, после 429 — Retry-After), `lockedUntil` против двойного нажатия. 100 заказов в ответе → страница сама повторит через 10 с. Ошибки Vodoley отдаём фронту не 403 (наш `api.js` на 403 разлогинивает).
+- Заказы хранятся в `VodoleyOrder` (+ исходник в `raw`) и в наши `Order` не превращаются. Пробные (`test: true`, seq 1–6) скрыты фильтром, кнопка «Удалить пробные заказы» → `/deleteVodoleyTestOrdersAdmin`. Список: `/getVodoleyOrdersAdmin {deliveryDate?, includeTest?, status?, page?}`.
+- Клиенты: «Vodoley: Клиенты» (`/superAdminVodoleyClients`) — загрузка xlsx «База клиентов Алматы, формат Каната, с ID» (`/importVodoleyClientsAdmin`, multipart `file`, до 10 МБ) → `VodoleyClient` (upsert по `vodoleyId` = столбец «ID клиента Vodoley», он же `client.id` в заказах). Примечание разбирается в `utils/vodoleyClientsImport.js`: по адресам — ориентир, получатель (имя/телефон), домофон, калитка/ворота, нужен пропуск (часы); по клиенту — «Оплачено талонами: N бут.» → `couponBottlesPaid`, «телефон/адрес/тару уточнить» → `toClarify`, «у Vodoley вода была бесплатной» → `freeWaterAtVodoley`; нераспознанное — `otherNotes`. Поиск и «Выгрузить в Excel» (листы «Клиенты» и «Адреса») — `/getVodoleyClientsAdmin {search?, page?, export?}`.
+- Тесты: `npm run test:partner` (`utils/__tests__/vodoley.test.js`).
+
+## Источник клиента (`Client.sourceCompany`, `Client.sourceExternalId`)
+
+- `sourceCompany` — откуда клиент: `"tibetskaya"` (`OWN_CLIENT_SOURCE` из `Models/Client.js`, по умолчанию — приложение и CRM) или код компании, чью базу загрузили (`"vodoley"` и т.п.; латиница/цифры/`_`/`-`, приводится к нижнему регистру, `CLIENT_SOURCE_PATTERN`).
+- `sourceExternalId` — ID клиента в системе этой компании (у Vodoley `CRM-N` / `AQUA-N`), у наших — `null`. Уникален в паре с `sourceCompany` (частичный уникальный индекс), поэтому импорт должен делать upsert по `{sourceCompany, sourceExternalId}`.
+- Старым клиентам поле проставляет `migrations/set_client_source_company.js` (`--dry-run`); до миграции фильтр `{sourceCompany: "tibetskaya"}` их не найдёт (значение по умолчанию Mongoose подставляет только при чтении).
+- CRM: карточка клиента — строка «Источник» (и «ID в их системе»); список клиентов — кнопки «Источник: Все / Тибетская / …» (видны, когда компаний больше одной), у чужих клиентов метка `[Vodoley]`, в Excel — столбцы «Источник» и «ID в системе источника». Подписи — `client/src/utils/clientSource.js` (новую компанию добавить в `CLIENT_SOURCE_LABELS`, иначе покажется код).
+- API: `GET /getClientSources` → `{sources}` (франчайзи — по своим клиентам); `/getClients` и `/getClientsForExcel` принимают `source` (`all` | код; разбор — `utils/clientSource.js#clientSourceCondition`, неверный — 400). `/updateClientData` поля источника не меняет (400).
+- Перенос в наших клиентов (`utils/vodoleyClientsToCrm.js`, тот же `/importVodoleyClientsAdmin` + поля формы `franchiseeId` (обязательно, активный франчайзи) и `partnerId` (реферальный партнёр, по желанию)): примечание на баланс не влияет; «Остаток предоплаты, ₸» / «Цена 19 л» → `paidBootlesFor19` (физ. и юр. лица), остаток от деления (или вся сумма без цены) → `balance`; есть бутыли или форма «Талоны» → `paymentMethod/opForm: coupon`, «Наличные/QR» → `fakt`, «Постоплата» → `postpay`. Партнёр привязывается без бонусов (`partnerSignupBonusPaid: true`); бонусы за доставленные бутыли — по ставкам партнёра (0 — не начислять). Совпадение телефона с нашим клиентом не мешает (создаётся отдельный). Уже перенесённые (`sourceCompany: "vodoley"` + `sourceExternalId`) пропускаются — предоплата второй раз не зачисляется. Зачисление пишется в `ClientOperationLog`. Детали адресов (ориентир, получатель, домофон…) — в `Client.notes`. Клиенты сразу `verify.status: verified`.

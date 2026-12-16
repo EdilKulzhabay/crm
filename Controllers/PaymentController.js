@@ -19,6 +19,7 @@ import { buildPaymentFormSign, verifyCallbackSign } from "../utils/payplusUtils.
 import { extractPayplusCardLast4 } from "../utils/extractPayplusCardLast4.js";
 import { ClientAccessError, loadAccessibleClient } from "../utils/crmClientAccess.js";
 import { INVOICE_PAYMENT_ORDER_PREFIX } from "../utils/invoicePayment.js";
+import { FORTE_ORDER_PREFIX, syncForteSession } from "../utils/forteSync.js";
 
 const ALMATY_UTC_OFFSET = "+05:00";
 
@@ -506,9 +507,19 @@ export const getPaymentSessionStatus = async (req, res) => {
             });
         }
 
+        // У Forte нет callback: пока сессия ждёт, спрашиваем банк (не чаще раза в 3 с)
+        let status = session.status;
+        if (session.provider === "forte" && status === "pending") {
+            try {
+                status = (await syncForteSession(session.orderId)) ?? status;
+            } catch (forteErr) {
+                console.error("[Forte] session-status: банк недоступен", session.orderId, forteErr?.message);
+            }
+        }
+
         return res.json({
             success: true,
-            status: session.status,
+            status,
             amount: session.amount,
             orderId: session.orderId,
         });
@@ -685,7 +696,8 @@ function getClientPaymentMethod(payment) {
     if (String(payment.sessionOrderId || "").startsWith(INVOICE_PAYMENT_ORDER_PREFIX)) {
         return "invoice";
     }
-    if (payment.cardLast4 || String(payment.sessionOrderId || "").startsWith(PAYPLUS_ORDER_PREFIX)) {
+    const orderId = String(payment.sessionOrderId || "");
+    if (payment.cardLast4 || orderId.startsWith(PAYPLUS_ORDER_PREFIX) || orderId.startsWith(FORTE_ORDER_PREFIX)) {
         return "card";
     }
     return "kaspi";

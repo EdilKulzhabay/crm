@@ -32,3 +32,4 @@ export * as CarWashAdminController from "./CarWashAdminController.js";
 export * as DeliveryPartnerController from "./DeliveryPartnerController.js";
 export * as DeliveryPartnerAdminController from "./DeliveryPartnerAdminController.js";
 export * as ClientActivityController from "./ClientActivityController.js";
+export * as VodoleyController from "./VodoleyController.js";

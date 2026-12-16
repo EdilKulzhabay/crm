@@ -121,6 +121,13 @@ export default function SuperAdmin() {
                     </div>
                 </Li>
                 <Li>
+                    <div className="flex items-center flex-wrap gap-x-3">
+                        <div>Vodoley:</div>
+                        <LinkButton href="/superAdminVodoleyOrders">Заказы</LinkButton>
+                        <LinkButton href="/superAdminVodoleyClients">Клиенты</LinkButton>
+                    </div>
+                </Li>
+                <Li>
                     <LapsedClientsExportButton />
                 </Li>
                 <Li>

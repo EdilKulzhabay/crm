@@ -6,6 +6,7 @@ import DepartmentHistory from "../Models/DepartmentHistory.js";
 import CourierAggregator from "../Models/CourierAggregator.js";
 import Courier from "../Models/Courier.js";
 import { tookAwayTotalsGroup } from "../utils/departmentBottles.js";
+import { activeFranchiseeFilter } from "../utils/franchiseeFilter.js";
 
 // export const getAnalyticsData = async (req, res) => {
 //     try {
@@ -575,7 +576,7 @@ export const getFranchiseeAnalytics = async (req, res) => {
             createdAt: {$gte: sDate, $lte: eDate}
         }
 
-        const franchisee = await User.find({ role: "admin" }).select("_id fullName");
+        const franchisee = await User.find(activeFranchiseeFilter()).select("_id fullName");
 
         const departmentHistoryStats = await DepartmentHistory.aggregate([
             { $match: filterDH },

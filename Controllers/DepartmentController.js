@@ -31,6 +31,7 @@ import {
 } from "../utils/realizedBottles.js";
 import { parseReportRange } from "../utils/bottleReport.js";
 import { loadBottleReport } from "../utils/bottleReportLoader.js";
+import { activeFranchiseeFilter } from "../utils/franchiseeFilter.js";
 import Order from "../Models/Order.js";
 import { shortfallOrdersMatch, toShortfallOrderRow } from "../utils/orderEmptyBottles.js";
 
@@ -529,7 +530,7 @@ export const getDepartmentInfo = async (req, res) => {
             }
         ])
 
-        const franchisees = await User.find({role: FRANCHISEE_ROLE}).select("_id fullName b12kol b19kol defective")
+        const franchisees = await User.find(activeFranchiseeFilter()).select("_id fullName b12kol b19kol defective")
 
         res.json({franchisees, stats: stats[0] || {}})
     } catch (error) {

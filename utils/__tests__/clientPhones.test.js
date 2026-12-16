@@ -1,4 +1,4 @@
-import { describe, test } from "node:test";
+import { describe, test, mock } from "node:test";
 import assert from "node:assert/strict";
 import {
     ClientPhonesError,
@@ -73,6 +73,30 @@ describe("findClientByAnyPhone", () => {
         assert.equal(found, owner);
         assert.deepEqual(Object.keys(model.calls[0].$or[0]), ["phone"]);
         assert.deepEqual(Object.keys(model.calls[0].$or[1]), ["additionalPhones"]);
+    });
+
+    test("among duplicates prefers an active client over a deleted one", async () => {
+        const deleted = { _id: "old", status: "deleted", phone: "77011112233", updatedAt: new Date("2026-12-01") };
+        const active = { _id: "real", status: "active", phone: "77011112233", updatedAt: new Date("2026-01-01") };
+        const warn = mock.method(console, "warn", () => {});
+
+        const found = await findClientByAnyPhone(createModel([deleted, active]), "87011112233");
+
+        assert.equal(found, active);
+        assert.equal(warn.mock.callCount(), 1);
+        warn.mock.restore();
+    });
+
+    test("among active duplicates prefers the main phone, then the recently updated record", async () => {
+        const viaAdditional = { _id: "a", status: "active", phone: "77000000000", additionalPhones: ["77011112233"], updatedAt: new Date("2026-12-09") };
+        const stale = { _id: "b", status: "active", phone: "77011112233", updatedAt: new Date("2026-01-01") };
+        const fresh = { _id: "c", status: "active", phone: "+7 701 111 22 33", updatedAt: new Date("2026-12-01") };
+        const warn = mock.method(console, "warn", () => {});
+
+        const found = await findClientByAnyPhone(createModel([viaAdditional, stale, fresh]), "77011112233");
+
+        assert.equal(found, fresh);
+        warn.mock.restore();
     });
 
     test("excludes the given client from the lookup", async () => {

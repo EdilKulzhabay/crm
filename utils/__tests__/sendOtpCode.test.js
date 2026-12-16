@@ -15,7 +15,9 @@ describe("buildOtpMessage", () => {
         });
 
         assert.match(text, /<code>123456<\/code>/);
-        assert.match(text, /href="https:\/\/wa\.me\/77001234567">\+77001234567</);
+        assert.match(text, /Телефон: \+77001234567\n/);
+        assert.match(text, /WhatsApp: https:\/\/wa\.me\/77001234567\n/);
+        assert.doesNotMatch(text, /<a /);
         assert.match(text, /Вход клиента/);
         assert.match(text, /14:05/);
     });

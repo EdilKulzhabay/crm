@@ -13,6 +13,9 @@ import * as XLSX from "xlsx";
 import ConfirmDeleteModal from "../Components/ConfirmDeleteModal";
 import useScrollPosition from "../customHooks/useScrollPosition";
 import useFetchUserData from "../customHooks/useFetchUserData";
+import { clientSourceLabel, isOwnClient } from "../utils/clientSource";
+
+const ALL_SOURCES = "all";
 
 export default function ClientList() {
     const scrollPosition = useScrollPosition();
@@ -47,6 +50,10 @@ export default function ClientList() {
     const [page, setPage] = useState(1);
     const [loading, setLoading] = useState(false);
     const [hasMore, setHasMore] = useState(true);
+    /** Фильтр по компании-источнику; ref — чтобы loadMoreClients (useCallback) видел актуальное значение */
+    const [source, setSource] = useState(ALL_SOURCES);
+    const sourceRef = useRef(ALL_SOURCES);
+    const [sources, setSources] = useState([]);
     const fileInputRef = useRef(null);
     const [selectedFile, setSelectedFile] = useState(null);
 
@@ -122,7 +129,20 @@ export default function ClientList() {
 
     useEffect(() => {
         getFreeInfo();
+        api.get("/getClientSources")
+            .then(({ data }) => setSources(Array.isArray(data?.sources) ? data.sources : []))
+            .catch((e) => console.log(e));
     }, []);
+
+    const selectSource = (code) => {
+        sourceRef.current = code;
+        setSource(code);
+        setClients([]);
+        setPage(1);
+        setHasMore(true);
+        setLoading(false);
+        loadMoreClients(1, dates, filterClientStatus, searchF);
+    };
 
     const searchClient = () => {
         setHasMore(false);
@@ -147,7 +167,7 @@ export default function ClientList() {
         setLoading(true);
         api.post(
             "/getClients",
-            { page, ...dates, status: filterClientStatus, searchF },
+            { page, ...dates, status: filterClientStatus, searchF, source: sourceRef.current },
             {
                 headers: { "Content-Type": "application/json" },
             }
@@ -248,7 +268,7 @@ export default function ClientList() {
     const getClientsForExcel = () => {
         api.post(
             "/getClientsForExcel",
-            { ...dates, status: filterClientStatus, searchF },
+            { ...dates, status: filterClientStatus, searchF, source: sourceRef.current },
             {
                 headers: { "Content-Type": "application/json" },
             }
@@ -279,7 +299,9 @@ export default function ClientList() {
                             item.status === "active" ? "Раб." : "Не раб.",
                         "Дата добавления": item.createdAt.slice(0, 10),
                         Баланс: item.balance,
-                        Франчайзи: item.franchisee?.fullName
+                        Франчайзи: item.franchisee?.fullName,
+                        Источник: clientSourceLabel(item.sourceCompany),
+                        "ID в системе источника": item.sourceExternalId || "",
                     };
                 });
 
@@ -374,6 +396,20 @@ export default function ClientList() {
                             </MyButton>
                         </div>
                     </Li>
+                    {sources.length > 1 && (
+                        <Li>
+                            <div className="flex items-center gap-x-3 flex-wrap">
+                                <div>Источник:</div>
+                                {[ALL_SOURCES, ...sources].map((code) => (
+                                    <MyButton key={code} click={() => selectSource(code)}>
+                                        <span className={source === code ? "text-yellow-400" : "text-green-400"}>
+                                            {code === ALL_SOURCES ? "Все" : clientSourceLabel(code)}
+                                        </span>
+                                    </MyButton>
+                                ))}
+                            </div>
+                        </Li>
+                    )}
                     {userData?.role === "superAdmin" && <>
                         <Li>
                             <MyInput
@@ -429,6 +465,9 @@ export default function ClientList() {
                                             <div>{client.fullName}{client.fullName === "" && client.userName}</div>
                                             <div>|</div>
                                             <div>{client.phone}</div>
+                                            {!isOwnClient(client) && (
+                                                <span className="text-yellow-400">[{clientSourceLabel(client.sourceCompany)}]</span>
+                                            )}
                                             <LinkButton
                                                 color="green"
                                                 href={`/ClientPage/${client._id}`}
@@ -459,6 +498,9 @@ export default function ClientList() {
                                             <div>{client.fullName}{client.fullName === "" && client.userName}</div>
                                             <div>|</div>
                                             <div>{client.phone}</div>
+                                            {!isOwnClient(client) && (
+                                                <span className="text-yellow-400">[{clientSourceLabel(client.sourceCompany)}]</span>
+                                            )}
                                             <LinkButton
                                                 color="green"
                                                 href={`/ClientPage/${client._id}`}

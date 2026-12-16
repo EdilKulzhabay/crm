@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
 
+/** Клиенты Тибетской (приложение, CRM) — значение Client.sourceCompany по умолчанию */
+export const OWN_CLIENT_SOURCE = "tibetskaya";
+export const CLIENT_SOURCE_PATTERN = /^[a-z0-9_-]{1,40}$/;
+
 const ClientSchema = new mongoose.Schema(
     {
         fullName: {
@@ -154,6 +158,8 @@ const ClientSchema = new mongoose.Schema(
                     hash: { type: String, required: true },
                     previousHash: String,
                     rotatedAt: Date,
+                    /** Хэш токена старого формата (без jti), из которого создана сессия, — он принимается один раз */
+                    legacyHash: String,
                     createdAt: Date,
                     lastUsedAt: Date,
                 },
@@ -399,10 +405,34 @@ const ClientSchema = new mongoose.Schema(
             type: String,
             default: "",
         },
+        /**
+         * Откуда клиент: OWN_CLIENT_SOURCE — наш (приложение, CRM), иначе код компании,
+         * чью базу мы загрузили (например "vodoley"). Код — латиница/цифры/«_»/«-», в нижнем регистре.
+         */
+        sourceCompany: {
+            type: String,
+            default: OWN_CLIENT_SOURCE,
+            lowercase: true,
+            trim: true,
+            match: CLIENT_SOURCE_PATTERN,
+        },
+        /** ID клиента в системе этой компании (у Vodoley — «CRM-123» / «AQUA-45»); у наших клиентов — null */
+        sourceExternalId: {
+            type: String,
+            default: null,
+            trim: true,
+        },
     },
     {
         timestamps: true,
     }
+);
+
+ClientSchema.index({ sourceCompany: 1 });
+/** Один клиент компании-источника = один наш клиент: повторная загрузка базы обновляет, а не дублирует */
+ClientSchema.index(
+    { sourceCompany: 1, sourceExternalId: 1 },
+    { unique: true, partialFilterExpression: { sourceExternalId: { $type: "string" } } }
 );
 
 export default mongoose.model("Client", ClientSchema);

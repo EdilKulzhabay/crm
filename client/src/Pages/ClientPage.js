@@ -19,6 +19,7 @@ import ClientPartnerBinding from "../Components/ClientPartnerBinding";
 import ClientPaymentHistory from "../Components/ClientPaymentHistory";
 import InvoiceList from "../Components/Invoices/InvoiceList";
 import ClientAdditionalPhones from "../Components/ClientAdditionalPhones";
+import { clientSourceLabel } from "../utils/clientSource";
 
 /** Сколько записей журнала операций видно без прокрутки */
 const OPERATION_LOG_VISIBLE_ENTRIES = 5;
@@ -917,9 +918,15 @@ export default function ClientPage() {
                             ]
                         </div>
                     </Li>
+                    <Li>
+                        <div>
+                            Источник: <span className="text-yellow-400">{clientSourceLabel(client?.sourceCompany)}</span>
+                            {client?.sourceExternalId && <> · ID в их системе: <span className="text-yellow-400">{client.sourceExternalId}</span></>}
+                        </div>
+                    </Li>
                     {userData?.role === "superAdmin" && <>
                     <Li>
-                        <div>Тип бутылки: <span className="text-yellow-400">{client?.clientBottleType}</span></div>
+                        <div>Тип бутылки:<span className="text-yellow-400">{client?.clientBottleType}</span></div>
                         <div className="flex items-center gap-x-2 flex-wrap text-green-400">
                             [
                                 <button className="text-green-400 hover:text-blue-500" onClick={() => {updateClientData("clientBottleType", 1)}}>1</button>

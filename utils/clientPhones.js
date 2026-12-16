@@ -58,8 +58,34 @@ export function clientHasPhone(client, phoneNorm) {
     return [client.phone, ...(client.additionalPhones || [])].some((p) => phonesMatch(p, phoneNorm));
 }
 
+const ACTIVE_CLIENT_STATUS = "active";
+
+function timeOf(value) {
+    const time = value ? new Date(value).getTime() : NaN;
+    return Number.isFinite(time) ? time : 0;
+}
+
+/**
+ * Какую запись выбрать, если номер есть у нескольких клиентов (дубли в базе).
+ * Раньше брался первый ответ MongoDB — порядок не определён, и вход мог попасть в дубль
+ * с ценой по умолчанию и пустым балансом: заказ шёл не по цене клиента и без списания.
+ * Порядок: активный клиент → номер основной, а не дополнительный → недавно изменённый
+ * (запись, с которой реально работают: заказы, пополнения, правки в CRM).
+ * @param {{ status?: string, phone?: string, updatedAt?: unknown }} a
+ * @param {{ status?: string, phone?: string, updatedAt?: unknown }} b
+ * @param {string} phoneNorm
+ */
+export function compareClientsForPhone(a, b, phoneNorm) {
+    const byActive = Number(b.status === ACTIVE_CLIENT_STATUS) - Number(a.status === ACTIVE_CLIENT_STATUS);
+    if (byActive !== 0) return byActive;
+    const byPrimary = Number(phonesMatch(b.phone, phoneNorm)) - Number(phonesMatch(a.phone, phoneNorm));
+    if (byPrimary !== 0) return byPrimary;
+    return timeOf(b.updatedAt) - timeOf(a.updatedAt);
+}
+
 /**
  * Ищет клиента, у которого номер — основной или дополнительный.
+ * Если таких несколько — см. compareClientsForPhone.
  * @param {import("mongoose").Model} ClientModel
  * @param {unknown} rawPhone
  * @param {{ excludeClientId?: unknown }} [options]
@@ -70,5 +96,12 @@ export async function findClientByAnyPhone(ClientModel, rawPhone, { excludeClien
     const filter = buildClientPhoneFilter(phoneNorm);
     if (excludeClientId) filter._id = { $ne: excludeClientId };
     const candidates = await ClientModel.find(filter).limit(PHONE_LOOKUP_LIMIT);
-    return candidates.find((c) => clientHasPhone(c, phoneNorm)) || null;
+    const matches = candidates.filter((c) => clientHasPhone(c, phoneNorm));
+    if (matches.length > 1) {
+        console.warn(
+            `findClientByAnyPhone: номер ***${phoneNorm.slice(-4)} есть у ${matches.length} клиентов:`,
+            matches.map((c) => String(c._id)).join(", "),
+        );
+    }
+    return [...matches].sort((a, b) => compareClientsForPhone(a, b, phoneNorm))[0] || null;
 }

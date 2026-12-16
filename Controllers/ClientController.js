@@ -12,6 +12,13 @@ import {
     normalizeAdditionalPhones,
 } from "../utils/clientPhones.js";
 import { ClientAccessError, loadAccessibleClient } from "../utils/crmClientAccess.js";
+import {
+    CLIENT_SOURCE_FIELDS,
+    ClientSourceError,
+    clientSourceCondition,
+    listClientSources,
+} from "../utils/clientSource.js";
+import { clientsCreatedAtRange } from "../utils/almatyDateRange.js";
 
 /** Поля, изменение которых через CRM требует указания "кто" и "зачем" и пишется в журнал операций */
 const MANUAL_LOGGED_FIELDS = ["balance", "paidBootlesFor12", "paidBootlesFor19"];
@@ -132,14 +139,9 @@ export const addClient = async (req, res) => {
 export const getClients = async (req, res) => {
     try {
         const id = req.userId;
-        const { page, startDate, endDate, searchF } = req.body;
+        const { page, startDate, endDate, searchF, source } = req.body;
+        const sourceCondition = clientSourceCondition(source);
 
-        const sDate = startDate
-            ? new Date(startDate + "T00:00:00.000Z")
-            : new Date("2024-01-01T00:00:00.000Z");
-        const eDate = endDate
-            ? new Date(endDate + "T00:00:00.000Z")
-            : new Date("2026-01-01T00:00:00.000Z");
         
         const limit = 5;
         const skip = (page - 1) * limit;
@@ -148,7 +150,7 @@ export const getClients = async (req, res) => {
 
         // Строим базовый фильтр
         const filter = {
-            createdAt: { $gte: sDate, $lte: eDate },
+            createdAt: clientsCreatedAtRange(startDate, endDate),
         };
 
         if (searchF && searchF.trim() !== "") {
@@ -168,6 +170,7 @@ export const getClients = async (req, res) => {
         if (user.role === "admin") {
             filter.franchisee = id;
         }
+        if (sourceCondition) filter.sourceCompany = sourceCondition;
 
         // Выполняем запрос с фильтрацией, сортировкой, пропуском и лимитом
         const clients = await Client.find(filter)
@@ -178,6 +181,7 @@ export const getClients = async (req, res) => {
 
         res.json({ clients });
     } catch (error) {
+        if (error instanceof ClientSourceError) return res.status(400).json({ message: error.message });
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",
@@ -431,6 +435,13 @@ export const updateClientData = async (req, res) => {
             client.contractNumber = value === "договор" ? trimmedContractNumber : "";
         }
 
+        if (CLIENT_SOURCE_FIELDS.includes(field)) {
+            return res.status(400).json({
+                success: false,
+                message: "Источник клиента задаётся при загрузке базы компании и вручную не меняется",
+            });
+        }
+
         if (field === "bin" && value && !/^\d{12}$/.test(String(value))) {
             return res.status(400).json({ success: false, message: "БИН/ИИН — 12 цифр без пробелов" });
         }
@@ -642,20 +653,15 @@ export const updateClientFranchisee = async (req, res) => {
 export const getClientsForExcel = async (req, res) => {
     try {
         const id = req.userId;
-        const { startDate, endDate, status, searchF } = req.body;
+        const { startDate, endDate, status, searchF, source } = req.body;
+        const sourceCondition = clientSourceCondition(source);
 
-        const sDate = startDate
-            ? new Date(startDate + "T00:00:00.000Z")
-            : new Date("2024-01-01T00:00:00.000Z");
-        const eDate = endDate
-            ? new Date(endDate + "T00:00:00.000Z")
-            : new Date("2026-01-01T00:00:00.000Z");
 
         const user = await User.findById(id);
 
         // Строим базовый фильтр
         const filter = {
-            createdAt: { $gte: sDate, $lte: eDate },
+            createdAt: clientsCreatedAtRange(startDate, endDate),
         };
 
         if (searchF && searchF.trim() !== "") {
@@ -680,6 +686,7 @@ export const getClientsForExcel = async (req, res) => {
         if (user.role === "admin") {
             filter.franchisee = id;
         }
+        if (sourceCondition) filter.sourceCompany = sourceCondition;
 
         // Выполняем запрос с фильтрацией, сортировкой, пропуском и лимитом
         const clients = await Client.find(filter)
@@ -688,10 +695,24 @@ export const getClientsForExcel = async (req, res) => {
 
         res.json({ clients });
     } catch (error) {
+        if (error instanceof ClientSourceError) return res.status(400).json({ message: error.message });
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",
         });
+    }
+};
+
+/** Компании-источники клиентов для фильтра списка (франчайзи — только по своим клиентам) */
+export const getClientSources = async (req, res) => {
+    try {
+        const user = await User.findById(req.userId).select("role").lean();
+        const filter = user?.role === "admin" ? { franchisee: req.userId } : {};
+        const codes = await Client.distinct("sourceCompany", filter);
+        res.json({ sources: listClientSources(codes) });
+    } catch (error) {
+        console.log(error);
+        res.status(500).json({ message: "Не удалось получить список источников" });
     }
 };
 

@@ -695,7 +695,6 @@ export const createTestAccount = async (req, res) => {
             fullName: client._doc.fullName,
             phone: client._doc.phone,
             mail: client._doc.mail,
-            password: client._doc.password,
             franchisee: client._doc.franchisee,
             addresses: client._doc.addresses,
             status: client._doc.status,
@@ -854,32 +853,8 @@ export const clientRegister = async (req, res) => {
         const { accessToken, refreshToken } = await issueClientSession(client._id);
         await recordClientAuthEvent({ clientId: client._id, type: "register", method: "otp", phone: phoneNorm });
 
-        const clientData = await withOrderSameDayUntilHour({
-            _id: client._id,
-            fullName: client._doc.fullName,
-            userName: client._doc.userName,
-            phone: client._doc.phone,
-            mail: client._doc.mail,
-            password: client._doc.password,
-            franchisee: client._doc.franchisee,
-            addresses: client._doc.addresses,
-            status: client._doc.status,
-            cart: client._doc.cart,
-            bonus: client._doc.bonus,
-            balance: client._doc.balance,
-            referralCode: client._doc.referralCode,
-            appOrdersPlacedCount: client._doc.appOrdersPlacedCount || 0,
-            subscription: client._doc.subscription,
-            chooseTime: client._doc.chooseTime,
-            clientType: client._doc.clientType,
-            clientBottleType: client._doc.clientBottleType,
-            clientBottleCount: client._doc.clientBottleCount,
-            clientBottleCredit: client._doc.clientBottleCredit,
-            verify: client._doc.verify,
-            haveCompletedOrder: client._doc.haveCompletedOrder,
-            createdAt: client._doc.createdAt,
-            updatedAt: client._doc.updatedAt,
-        });
+        // Перечитываем: бонус партнёра мог изменить клиента после сохранения
+        const clientData = await buildClientData((await Client.findById(client._id)) || client);
 
         res.json({ success: true, accessToken, refreshToken: refreshToken, clientData });
     } catch (error) {
@@ -890,18 +865,19 @@ export const clientRegister = async (req, res) => {
     }
 };
 
-/** Собирает clientData + токены для успешного входа. Общий шаг для clientLogin и clientLoginOtp. */
-async function buildClientLoginResponse(candidate) {
-    await ensureReferralCodeForClient(candidate);
-    const c = await Client.findById(candidate._id);
-
-    const clientData = await withOrderSameDayUntilHour({
+/**
+ * Профиль клиента для приложения — одинаковый после входа и регистрации. Раньше регистрация
+ * отдавала урезанный набор (без цен, способа оплаты и бутылей), и до первого обновления
+ * профиля приложение показывало цены по умолчанию и не предлагало оплату с баланса.
+ * Хэш пароля в приложение не отдаём.
+ */
+async function buildClientData(c) {
+    return withOrderSameDayUntilHour({
         _id: c._id,
         fullName: c.fullName,
         userName: c.userName,
         phone: c.phone,
         mail: c.mail,
-        password: c.password,
         franchisee: c.franchisee,
         addresses: c.addresses,
         status: c.status,
@@ -935,9 +911,14 @@ async function buildClientLoginResponse(candidate) {
         updatedAt: c.updatedAt,
         invoiceLegalData: normalizeInvoiceLegalData(c.invoiceLegalData),
     });
+}
 
+/** Собирает clientData + токены для успешного входа. Общий шаг для clientLogin и clientLoginOtp. */
+async function buildClientLoginResponse(candidate) {
+    await ensureReferralCodeForClient(candidate);
+    const c = await Client.findById(candidate._id);
+    const clientData = await buildClientData(c);
     const { accessToken, refreshToken } = await issueClientSession(candidate._id);
-
     return { accessToken, refreshToken, clientData };
 }
 
@@ -1946,7 +1927,13 @@ export const getClientDataMobile = async (req, res) => {
         if (!client) {
             return res.json({ client: null });
         }
-        const plain = client.toObject ? client.toObject({ flattenMaps: true }) : { ...client._doc };
+        const {
+            password: _password,
+            refreshToken: _refreshToken,
+            refreshSessions: _refreshSessions,
+            refreshSessionsVersion: _refreshSessionsVersion,
+            ...plain
+        } = client.toObject ? client.toObject({ flattenMaps: true }) : { ...client._doc };
         const orderSameDayUntilHour = await getOrderSameDayUntilHourValue();
         const latestAppVersion = await getLatestAppVersionValue();
         res.json({

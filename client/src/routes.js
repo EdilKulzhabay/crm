@@ -90,6 +90,8 @@ import CarWashLogin from "./Pages/CarWash/CarWashLogin";
 import CarWashMain from "./Pages/CarWash/CarWashMain";
 import SuperAdminDeliveryPartners from "./Pages/SuperAdmin/SuperAdminDeliveryPartners";
 import SuperAdminClientAuthStats from "./Pages/SuperAdmin/SuperAdminClientAuthStats";
+import SuperAdminVodoleyOrders from "./Pages/SuperAdmin/SuperAdminVodoleyOrders";
+import SuperAdminVodoleyClients from "./Pages/SuperAdmin/SuperAdminVodoleyClients";
 import DeliveryPartnerLogin from "./Pages/DeliveryPartner/DeliveryPartnerLogin";
 import DeliveryPartnerMain from "./Pages/DeliveryPartner/DeliveryPartnerMain";
 import DistributeOrders from "./Pages/DistributeOrders";
@@ -168,6 +170,8 @@ export const router = createBrowserRouter([
     { path: "/superAdminCarWashes", element: <SuperAdminCarWashes /> },
     { path: "/superAdminDeliveryPartners", element: <SuperAdminDeliveryPartners /> },
     { path: "/superAdminClientAuthStats", element: <SuperAdminClientAuthStats /> },
+    { path: "/superAdminVodoleyOrders", element: <SuperAdminVodoleyOrders /> },
+    { path: "/superAdminVodoleyClients", element: <SuperAdminVodoleyClients /> },
     ////ADMINLINKS
     { path: "/admin", element: <AdminMain /> },
     { path: "/adminSettings", element: <AdminSettings /> },
