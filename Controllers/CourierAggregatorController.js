@@ -276,11 +276,11 @@ export const courierAggregatorSendCode = async (req, res) => {
 
         console.log(`[CourierAggregator OTP] отправка кода, phone=${pm}`);
 
-        // Код уходит в Telegram-группу операторов, оператор пересылает его курьеру в WhatsApp
+        // Код уходит курьеру в WhatsApp (utils/sendOtpCode.js)
         const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "courier-register");
         if (!ok) {
             delete codes[phoneNorm];
-            console.error(`[CourierAggregator OTP] ошибка отправки в Telegram, phone=${pm}:`, sendError);
+            console.error(`[CourierAggregator OTP] ошибка отправки кода, phone=${pm}:`, sendError);
             return res.status(500).json({
                 success: false,
                 message: "Не удалось отправить код в WhatsApp. Попробуйте позже.",

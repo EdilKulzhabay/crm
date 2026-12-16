@@ -257,7 +257,7 @@ export const sendMail = async (req, res) => {
     }
 };
 
-/** Восстановление пароля по телефону — код уходит в Telegram-группу операторов, они пересылают его в WhatsApp. */
+/** Восстановление пароля по телефону — код уходит клиенту в WhatsApp (utils/sendOtpCode.js). */
 async function sendForgotPasswordCodeByPhone(req, res, phone) {
     const phoneNorm = normalizePhoneForWhatsApp(phone);
     const pm = maskPhoneForLog(phoneNorm || phone);

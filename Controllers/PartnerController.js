@@ -9,7 +9,7 @@ import { maskPhoneForLog, normalizePhoneForWhatsApp } from "../whatsApp/normaliz
  * Авторизация приложения партнёра. Сценарий повторяет клиентское приложение:
  *   регистрация: sendPartnerRegisterOtp → partnerCodeConfirm → partnerRegister
  *   вход:        sendPartnerLoginOtp → partnerLoginOtp
- * Код отправляется через utils/sendOtpCode.js (Meta WhatsApp или Telegram-группа операторов), пароля нет. Формат ответов совместим с клиентским
+ * Код уходит в WhatsApp через utils/sendOtpCode.js (Cloud API Meta), пароля нет. Формат ответов совместим с клиентским
  * ({ success, message } / { success, accessToken, partnerData }).
  */
 

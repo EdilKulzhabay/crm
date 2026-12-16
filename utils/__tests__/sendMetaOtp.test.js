@@ -74,41 +74,34 @@ describe("sendOtpCode", () => {
         return { calls, fn: async (...args) => { calls.push(args); return result; } };
     };
 
-    test("uses Telegram when OTP_PROVIDER is not meta", async () => {
-        const meta = tracker({ ok: true });
-        const telegram = tracker({ ok: true });
-        await sendOtpCode("77001234567", "1", "client-login", { env: {}, sendMeta: meta.fn, sendTelegram: telegram.fn });
-        assert.equal(meta.calls.length, 0);
-        assert.equal(telegram.calls.length, 1);
-    });
-
-    test("uses only Meta when it succeeds", async () => {
+    test("sends via WhatsApp by default", async () => {
         const meta = tracker({ ok: true });
         const telegram = tracker({ ok: true });
         const result = await sendOtpCode("77001234567", "1", "client-login", {
-            env: { OTP_PROVIDER: "meta" }, sendMeta: meta.fn, sendTelegram: telegram.fn,
+            env: {}, sendMeta: meta.fn, sendTelegram: telegram.fn,
         });
         assert.deepEqual(result, { ok: true });
+        assert.deepEqual(meta.calls[0], ["77001234567", "1", "client-login"]);
         assert.equal(telegram.calls.length, 0);
     });
 
-    test("falls back to Telegram when Meta fails", async () => {
+    test("does not duplicate to Telegram when WhatsApp fails", async () => {
         const meta = tracker({ ok: false, error: "META_NOT_CONFIGURED" });
         const telegram = tracker({ ok: true });
         const result = await sendOtpCode("77001234567", "1", "client-login", {
-            env: { OTP_PROVIDER: "meta" }, sendMeta: meta.fn, sendTelegram: telegram.fn, logger: silentLogger,
+            env: {}, sendMeta: meta.fn, sendTelegram: telegram.fn,
         });
-        assert.deepEqual(result, { ok: true });
-        assert.deepEqual(telegram.calls[0], ["77001234567", "1", "client-login"]);
+        assert.deepEqual(result, { ok: false, error: "META_NOT_CONFIGURED" });
+        assert.equal(telegram.calls.length, 0);
     });
 
-    test("does not fall back on invalid phone", async () => {
-        const meta = tracker({ ok: false, error: "INVALID_PHONE" });
+    test("OTP_PROVIDER=telegram switches back to operators group", async () => {
+        const meta = tracker({ ok: true });
         const telegram = tracker({ ok: true });
-        const result = await sendOtpCode("1", "1", "client-login", {
-            env: { OTP_PROVIDER: "meta" }, sendMeta: meta.fn, sendTelegram: telegram.fn,
+        await sendOtpCode("77001234567", "1", "client-login", {
+            env: { OTP_PROVIDER: "telegram" }, sendMeta: meta.fn, sendTelegram: telegram.fn,
         });
-        assert.deepEqual(result, { ok: false, error: "INVALID_PHONE" });
-        assert.equal(telegram.calls.length, 0);
+        assert.equal(meta.calls.length, 0);
+        assert.equal(telegram.calls.length, 1);
     });
 });
