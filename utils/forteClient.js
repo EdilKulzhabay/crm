@@ -30,10 +30,11 @@ export class ForteError extends Error {
 /** Конфиг читается при каждом вызове: без FORTE_* сервер стартует, а оплата Forte просто недоступна */
 function readConfig(env = process.env) {
     return {
-        apiUrl: (env.FORTE_API_URL || "").replace(/\/+$/, ""),
-        hppUrl: (env.FORTE_HPP_URL || "").replace(/\/+$/, ""),
-        login: env.FORTE_LOGIN || "",
-        password: env.FORTE_PASSWORD || "",
+        apiUrl: (env.FORTE_API_URL || "").trim().replace(/\/+$/, ""),
+        hppUrl: (env.FORTE_HPP_URL || "").trim().replace(/\/+$/, ""),
+        // Пробел/перевод строки, скопированные вместе с ключом, банк отвергает как InvalidLogin
+        login: (env.FORTE_LOGIN || "").trim(),
+        password: (env.FORTE_PASSWORD || "").trim(),
     };
 }
 
