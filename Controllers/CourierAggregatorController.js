@@ -19,7 +19,7 @@ import Client from "../Models/Client.js";
 import ApiPayInvoice from "../Models/ApiPayInvoice.js";
 import CourierAggregatorIncomeLog from "../Models/CourierAggregatorIncomeLog.js";
 import { createQrInvoice as apipayCreateQrInvoice, getInvoice as apipayGetInvoice } from "../utils/apipay.js";
-import { sendWithdrawTelegram, sendVerificationTelegram } from "../telegram/sendSupport.js";
+import { sendWithdrawTelegram } from "../telegram/sendSupport.js";
 import { normalizePhoneForWhatsApp, phonesMatch, maskPhoneForLog, buildPhoneSuffixRegex } from "../whatsApp/normalizePhone.js";
 import { sendOtpCode } from "../utils/sendOtpCode.js";
 import {
@@ -286,13 +286,6 @@ export const courierAggregatorSendCode = async (req, res) => {
                 message: "Не удалось отправить код в WhatsApp. Попробуйте позже.",
             });
         }
-
-        void sendVerificationTelegram({
-            mail: email,
-            code: confirmCode,
-        }).catch((e) => {
-            console.error("[sendVerificationTelegram] telegram:", e?.message || e)
-        });
 
         return res.status(200).json({
             success: true,

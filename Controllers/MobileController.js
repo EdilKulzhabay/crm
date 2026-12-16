@@ -1308,6 +1308,7 @@ export const updateClientDataMobile = async (req, res) => {
             paidBootlesFor12: updatedClient._doc.paidBootlesFor12,
             doesItTake19Bottles: updatedClient._doc.doesItTake19Bottles,
             doesItTake12Bottles: updatedClient._doc.doesItTake12Bottles,
+            allowNegativeWallet: clientAllowsNegativeWallet(updatedClient),
             status: updatedClient._doc.status,
             cart: updatedClient._doc.cart,
             addresses: updatedClient._doc.addresses,
@@ -1945,6 +1946,8 @@ export const getClientDataMobile = async (req, res) => {
             client: {
                 ...plain,
                 invoiceLegalData: normalizeInvoiceLegalData(client.invoiceLegalData),
+                // Постоплата: приложение не блокирует заказ нехваткой (как в buildClientData)
+                allowNegativeWallet: clientAllowsNegativeWallet(client),
                 orderSameDayUntilHour,
                 latestAppVersion,
             },

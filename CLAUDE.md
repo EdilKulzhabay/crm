@@ -155,7 +155,7 @@ PORT=               # Порт сервера
 - Клиенты (регистрация `/sendMail`, восстановление пароля, вход `/sendLoginOtp`), партнёры и курьеры (регистрация `courierAggregatorSendCode`, назначение `courier-register`): все контроллеры шлют код через `utils/sendOtpCode.js#sendOtpCode` — **сразу пользователю в WhatsApp** через Cloud API Meta (`whatsApp/sendMetaOtp.js`, шаблон категории Authentication `otp_code`: код в body и в кнопке «Копировать код» `index 0`). Meta не приняла сообщение — в Telegram код не дублируется, клиенту 500 «Не удалось отправить код», причина в логе `[OTP Meta]`.
 - Аварийный возврат к старой схеме: `OTP_PROVIDER=telegram` — код уходит в Telegram-группу операторов (`telegram/sendOtpCode.js#sendTelegramOtp`, env `TELEGRAM_BOT_TOKEN_SUPPORT` + `TELEGRAM_OTP_CHAT_ID`), оператор пересылает его вручную.
 - Env Meta: `META_WA_ACCESS_TOKEN` (постоянный токен системного пользователя), `META_WA_PHONE_NUMBER_ID` (`1563645260161744`), необязательно `META_WA_OTP_TEMPLATE_NAME` (`otp_code`), `META_WA_OTP_TEMPLATE_LANG` (`ru`), `META_WA_GRAPH_VERSION` (`v23.0`). Отправка платная: в WhatsApp Manager должна быть платёжная карта.
-- edna (`utils/edna.js#sendWhatsAppOtp`) для кодов не используется. Курьерская регистрация дополнительно дублирует код с почтой в `TELEGRAM_VERIFICATION_CHAT_ID` (`sendVerificationTelegram`, как и раньше).
+- edna (`utils/edna.js#sendWhatsAppOtp`) для кодов не используется. Коды никуда, кроме WhatsApp пользователя, не дублируются (чат проверки курьеров `TELEGRAM_VERIFICATION_CHAT_ID` больше не получает код регистрации).
 - Тесты: `npm run test:partner` (`utils/__tests__/sendOtpCode.test.js`, `sendMetaOtp.test.js`).
 
 ## Сессии клиентского приложения (`utils/clientSessions.js`, `utils/checkAuth.js`)
@@ -346,5 +346,5 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 ## Постоплата: кошелёк в минус (`utils/clientWallet.js`)
 
 - Клиент с формой оплаты «Постоплата» (`Client.opForm: "postpay"`, ставится в карточке клиента) заказывает из приложения с баланса/бутылей без проверки нехватки: `createClientOrderCore` пропускает «Недостаточно средств / бутылей», списание уводит `balance` и `paidBootlesFor19/12` в минус (`clientAllowsNegativeWallet`).
-- Приложению отдаётся `allowNegativeWallet` (`buildClientData`): «Проверить заказ» не показывает нехватку, `openTopUpModal` с `onTopUpSuccess` сразу продолжает заказ без пополнения, `AddOrderScreen` не проверяет баланс.
+- Приложению отдаётся `allowNegativeWallet` (`buildClientData` при входе, `/getClientDataMobile` при обновлении профиля, ответ `/updateClientDataMobile`): «Проверить заказ» не показывает нехватку, `openTopUpModal` с `onTopUpSuccess` сразу продолжает заказ без пополнения, `AddOrderScreen` не проверяет баланс.
 - Тесты: `npm run test:partner` (`utils/__tests__/clientWallet.test.js`).
