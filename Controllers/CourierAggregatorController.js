@@ -21,7 +21,7 @@ import CourierAggregatorIncomeLog from "../Models/CourierAggregatorIncomeLog.js"
 import { createQrInvoice as apipayCreateQrInvoice, getInvoice as apipayGetInvoice } from "../utils/apipay.js";
 import { sendWithdrawTelegram, sendVerificationTelegram } from "../telegram/sendSupport.js";
 import { normalizePhoneForWhatsApp, phonesMatch, maskPhoneForLog, buildPhoneSuffixRegex } from "../whatsApp/normalizePhone.js";
-import { sendTelegramOtp } from "../telegram/sendOtpCode.js";
+import { sendOtpCode } from "../utils/sendOtpCode.js";
 import {
     calculateBottleEarnings,
     getCourierPayoutRates,
@@ -277,7 +277,7 @@ export const courierAggregatorSendCode = async (req, res) => {
         console.log(`[CourierAggregator OTP] отправка кода, phone=${pm}`);
 
         // Код уходит в Telegram-группу операторов, оператор пересылает его курьеру в WhatsApp
-        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "courier-register");
+        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "courier-register");
         if (!ok) {
             delete codes[phoneNorm];
             console.error(`[CourierAggregator OTP] ошибка отправки в Telegram, phone=${pm}:`, sendError);

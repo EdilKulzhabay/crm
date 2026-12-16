@@ -155,7 +155,9 @@ PORT=               # Порт сервера
 - Клиенты (регистрация `/sendMail`, восстановление пароля, вход `/sendLoginOtp`), партнёры и курьеры (регистрация `courierAggregatorSendCode`, назначение `courier-register`): код **не** уходит пользователю автоматически — `telegram/sendOtpCode.js#sendTelegramOtp` шлёт его в Telegram-группу операторов (код, номер ссылкой `wa.me`, назначение, время), оператор вручную пересылает его клиенту в WhatsApp. Edna для них отключена.
 - edna (`utils/edna.js#sendWhatsAppOtp`) для кодов больше не используется. Курьерская регистрация дополнительно дублирует код с почтой в `TELEGRAM_VERIFICATION_CHAT_ID` (`sendVerificationTelegram`, как и раньше).
 - Env: `TELEGRAM_BOT_TOKEN_SUPPORT` + `TELEGRAM_OTP_CHAT_ID` (id группы; в группе только операторы). Не заданы — отправка кода падает с 500 «Не удалось отправить код».
-- Тесты: `npm run test:partner` (`utils/__tests__/sendOtpCode.test.js`).
+- Все контроллеры шлют код через `utils/sendOtpCode.js#sendOtpCode`. `OTP_PROVIDER=meta` — код уходит пользователю напрямую в WhatsApp Cloud API (`whatsApp/sendMetaOtp.js`, шаблон категории Authentication: код в body и в кнопке «Скопировать код» `index 0`); если Meta не приняла сообщение — резерв в Telegram-группу. Не задано — только Telegram, как раньше.
+- Env Meta: `META_WA_ACCESS_TOKEN` (постоянный токен системного пользователя), `META_WA_PHONE_NUMBER_ID` (`1563645260161744`), необязательно `META_WA_OTP_TEMPLATE_NAME` (`otp_code`), `META_WA_OTP_TEMPLATE_LANG` (`ru`), `META_WA_GRAPH_VERSION` (`v23.0`).
+- Тесты: `npm run test:partner` (`utils/__tests__/sendOtpCode.test.js`, `sendMetaOtp.test.js`).
 
 ## Сессии клиентского приложения (`utils/clientSessions.js`, `utils/checkAuth.js`)
 

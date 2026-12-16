@@ -17,7 +17,7 @@ import {
     maskPhoneForLog,
     normalizePhoneForWhatsApp,
 } from "../whatsApp/sendRegistrationOtp.js";
-import { sendTelegramOtp } from "../telegram/sendOtpCode.js";
+import { sendOtpCode } from "../utils/sendOtpCode.js";
 import { findClientByAnyPhone } from "../utils/clientPhones.js";
 import { isValidAuthPhone } from "../whatsApp/normalizePhone.js";
 import Partner, { partnerRates } from "../Models/Partner.js";
@@ -219,7 +219,7 @@ export const sendMail = async (req, res) => {
         lastSentTime[phoneNorm] = now;
 
         console.log(`[Reg OTP] sendMail: отправка кода в WhatsApp, phone=${pm}`);
-        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-register");
+        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-register");
 
         if (!ok) {
             sendingInProgress.delete(phoneNorm);
@@ -303,7 +303,7 @@ async function sendForgotPasswordCodeByPhone(req, res, phone) {
         codes[phoneNorm] = confirmCode;
         lastSentTime[phoneNorm] = now;
 
-        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-password-reset");
+        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-password-reset");
         sendingInProgress.delete(phoneNorm);
 
         if (!ok) {
@@ -1040,7 +1040,7 @@ export const sendLoginOtp = async (req, res) => {
         codes[phoneNorm] = confirmCode;
         lastSentTime[phoneNorm] = now;
 
-        const { ok, error: sendError } = await sendTelegramOtp(phone, confirmCode, "client-login");
+        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-login");
         sendingInProgress.delete(phoneNorm);
 
         if (!ok) {
