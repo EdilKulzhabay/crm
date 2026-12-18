@@ -15,7 +15,7 @@ import {
     paymentSuccessPage,
     paymentErrorPage,
 } from "./Controllers/PaymentController.js";
-import { createForteWidgetConfig, forteReturn } from "./Controllers/ForteController.js";
+import { createForteWidgetConfig, forteReturn, saveForteDiagnostics } from "./Controllers/ForteController.js";
 import checkAuth from "./utils/checkAuth.js";
 import checkRole from "./utils/checkRole.js";
 
@@ -36,5 +36,6 @@ router.get("/error", paymentErrorPage);
 // ForteBank e-Commerce — тестовая кнопка «Оплата через Forte» (PayPlus остаётся основным)
 router.post("/forte/widget-config", checkAuth, checkRole(["client"]), createForteWidgetConfig);
 router.get("/forte/return", forteReturn);
+router.post("/forte/diagnostics", checkAuth, checkRole(["client"]), saveForteDiagnostics);
 
 export default router;

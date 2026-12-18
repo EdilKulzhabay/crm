@@ -4,6 +4,7 @@
  *
  * - POST /api/payment/forte/widget-config — checkAuth, клиент из токена: заказ в Forte, ссылка на оплату
  * - GET  /api/payment/forte/return?orderId= — сюда банк возвращает клиента; статус проверяем у банка
+ * - POST /api/payment/forte/diagnostics — что увидела платёжная страница в приложении (Google Pay)
  * Опрос приложения — общий /api/payment/session-status (PaymentController), cron — utils/forteSessionsWatcher.js
  */
 
@@ -11,6 +12,13 @@ import { randomBytes } from "crypto";
 import PaymentSession from "../PaymentSession.js";
 import { forteClient, FORTE_CURRENCY, isForteConfigured } from "../utils/forteClient.js";
 import { FORTE_ORDER_PREFIX, syncForteSession } from "../utils/forteSync.js";
+import PaymentDiagnostic from "../Models/PaymentDiagnostic.js";
+import { createAttemptLimiter } from "../utils/attemptLimiter.js";
+import {
+    PaymentDiagnosticsError,
+    formatDiagnosticLogLine,
+    parseDiagnosticsReport,
+} from "../utils/paymentDiagnostics.js";
 
 const API_BASE_URL = process.env.API_BASE_URL || "https://api.tibetskayacrm.kz";
 export const FORTE_MIN_TOP_UP = 100;
@@ -130,4 +138,40 @@ export const forteReturn = async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     return res.send(checkingPage(isFinal));
+};
+
+/** Не больше 60 отчётов диагностики за 10 минут на клиента — защита базы от засорения */
+const diagnosticsLimiter = createAttemptLimiter({ maxFailures: 60, windowMs: 10 * 60 * 1000 });
+
+/**
+ * POST /api/payment/forte/diagnostics {orderId?, provider?, events[]}
+ * Что увидела платёжная страница в приложении клиента (utils/paymentDiagnostics.js).
+ * Клиент — только из токена. Пишем в PaymentDiagnostic (30 дней) и строкой `[PaymentDiag]` в лог.
+ */
+export const saveForteDiagnostics = async (req, res) => {
+    const clientId = String(req.userId);
+    if (diagnosticsLimiter.retryAfterSeconds(clientId) > 0) {
+        return res.status(429).json({ success: false, message: "Слишком много отчётов" });
+    }
+    let report;
+    try {
+        report = parseDiagnosticsReport(req.body);
+    } catch (error) {
+        if (error instanceof PaymentDiagnosticsError) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
+        throw error;
+    }
+    diagnosticsLimiter.registerFailure(clientId);
+    const context = { clientId, orderId: report.orderId, provider: report.provider };
+    for (const event of report.events) console.warn(formatDiagnosticLogLine(context, event));
+    try {
+        await PaymentDiagnostic.insertMany(
+            report.events.map((event) => ({ client: clientId, orderId: report.orderId, provider: report.provider, ...event }))
+        );
+        return res.json({ success: true });
+    } catch (error) {
+        console.error("[saveForteDiagnostics]", error?.message || error);
+        return res.status(500).json({ success: false, message: "Не удалось сохранить диагностику" });
+    }
 };
