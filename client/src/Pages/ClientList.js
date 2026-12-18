@@ -299,6 +299,9 @@ export default function ClientList() {
                             item.status === "active" ? "Раб." : "Не раб.",
                         "Дата добавления": item.createdAt.slice(0, 10),
                         Баланс: item.balance,
+                        // Остаток оплаченных бутылей; при постоплате может быть отрицательным
+                        "Талоны на 19": Number(item.paidBootlesFor19) || 0,
+                        "Талоны на 12": Number(item.paidBootlesFor12) || 0,
                         Франчайзи: item.franchisee?.fullName,
                         Источник: clientSourceLabel(item.sourceCompany),
                         "ID в системе источника": item.sourceExternalId || "",
