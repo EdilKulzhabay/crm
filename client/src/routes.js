@@ -92,6 +92,7 @@ import SuperAdminDeliveryPartners from "./Pages/SuperAdmin/SuperAdminDeliveryPar
 import SuperAdminClientAuthStats from "./Pages/SuperAdmin/SuperAdminClientAuthStats";
 import SuperAdminVodoleyOrders from "./Pages/SuperAdmin/SuperAdminVodoleyOrders";
 import SuperAdminVodoleyClients from "./Pages/SuperAdmin/SuperAdminVodoleyClients";
+import SuperAdminVodoleyPrepaidClients from "./Pages/SuperAdmin/SuperAdminVodoleyPrepaidClients";
 import DeliveryPartnerLogin from "./Pages/DeliveryPartner/DeliveryPartnerLogin";
 import DeliveryPartnerMain from "./Pages/DeliveryPartner/DeliveryPartnerMain";
 import DistributeOrders from "./Pages/DistributeOrders";
@@ -172,6 +173,7 @@ export const router = createBrowserRouter([
     { path: "/superAdminClientAuthStats", element: <SuperAdminClientAuthStats /> },
     { path: "/superAdminVodoleyOrders", element: <SuperAdminVodoleyOrders /> },
     { path: "/superAdminVodoleyClients", element: <SuperAdminVodoleyClients /> },
+    { path: "/superAdminVodoleyPrepaidClients", element: <SuperAdminVodoleyPrepaidClients /> },
     ////ADMINLINKS
     { path: "/admin", element: <AdminMain /> },
     { path: "/adminSettings", element: <AdminSettings /> },

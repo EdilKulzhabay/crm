@@ -398,6 +398,7 @@ app.post("/getVodoleyOrdersAdmin", checkAuth, requireSuperAdmin, VodoleyControll
 app.post("/deleteVodoleyTestOrdersAdmin", checkAuth, requireSuperAdmin, VodoleyController.deleteVodoleyTestOrdersAdmin)
 app.post("/importVodoleyClientsAdmin", checkAuth, requireSuperAdmin, uploadVodoleyClients.single("file"), VodoleyController.importVodoleyClientsAdmin)
 app.post("/getVodoleyClientsAdmin", checkAuth, requireSuperAdmin, VodoleyController.getVodoleyClientsAdmin)
+app.post("/getVodoleyPrepaidClientsAdmin", checkAuth, requireSuperAdmin, VodoleyController.getVodoleyPrepaidClientsAdmin)
 // Чьи бутыли где: курьеры и аквамаркеты (utils/bottleOwnership.js)
 app.post("/getBottleOwnersAdmin", checkAuth, requireSuperAdmin, BottleOwnershipController.getBottleOwnersAdmin)
 app.post("/getFranchiseeBottleLocations", checkAuth, requireSuperAdmin, BottleOwnershipController.getFranchiseeBottleLocations)

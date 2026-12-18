@@ -14,6 +14,8 @@ import {
 } from "../utils/vodoleyClientsImport.js";
 import { VodoleyCrmImportError, importVodoleyClientsToCrm } from "../utils/vodoleyClientsToCrm.js";
 import User from "../Models/User.js";
+import Client from "../Models/Client.js";
+import { loadVodoleyPrepaidClients } from "../utils/vodoleyPrepaidClients.js";
 
 const MAX_IMPORT_ERRORS_SHOWN = 50;
 const SYNC_ERROR_STATUS = { BUSY: 409, TOO_SOON: 429, NOT_CONFIGURED: 503 };
@@ -95,5 +97,15 @@ export const getVodoleyClientsAdmin = async (req, res) => {
         return res.json({ success: true, ...result });
     } catch (error) {
         return serverError(res, "getVodoleyClientsAdmin", error, "Не удалось загрузить клиентов Vodoley");
+    }
+};
+
+/** Суперадмин → «Vodoley: талоны»: наши клиенты из Vodoley с оставшимися оплаченными бутылями */
+export const getVodoleyPrepaidClientsAdmin = async (req, res) => {
+    try {
+        const result = await loadVodoleyPrepaidClients({ ClientModel: Client, UserModel: User });
+        return res.json({ success: true, ...result });
+    } catch (error) {
+        return serverError(res, "getVodoleyPrepaidClientsAdmin", error, "Не удалось загрузить клиентов с талонами");
     }
 };

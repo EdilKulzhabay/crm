@@ -125,6 +125,7 @@ export default function SuperAdmin() {
                         <div>Vodoley:</div>
                         <LinkButton href="/superAdminVodoleyOrders">Заказы</LinkButton>
                         <LinkButton href="/superAdminVodoleyClients">Клиенты</LinkButton>
+                        <LinkButton href="/superAdminVodoleyPrepaidClients">Талоны</LinkButton>
                     </div>
                 </Li>
                 <Li>
