@@ -630,10 +630,11 @@ app.post("/getClientPaymentHistory", checkAuth, PaymentController.getClientPayme
 
 
 ///////APIPAY (Kaspi Pay через QR — https://apipay.kz/docs)
-app.post("/api/apipay/qr/create", ApiPayController.createQrInvoice);
-app.get("/api/apipay/qr/:id", ApiPayController.getQrInvoice);
-app.post("/api/apipay/qr/:id/cancel", ApiPayController.cancelQrInvoice);
-app.post("/api/apipay/qr/check", ApiPayController.checkQrInvoicesStatus);
+// Счета пополнения — только сам клиент (клиент из токена, чужой счёт — 404); пакетная проверка — суперадмин
+app.post("/api/apipay/qr/create", checkAuth, checkRole(["client"]), ApiPayController.createQrInvoice);
+app.post("/api/apipay/qr/check", checkAuth, requireSuperAdmin, ApiPayController.checkQrInvoicesStatus);
+app.get("/api/apipay/qr/:id", checkAuth, checkRole(["client"]), ApiPayController.getQrInvoice);
+app.post("/api/apipay/qr/:id/cancel", checkAuth, checkRole(["client"]), ApiPayController.cancelQrInvoice);
 app.post(
     "/getCourierQrInvoicesForSuperAdmin",
     checkAuth,

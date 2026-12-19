@@ -1,6 +1,7 @@
 import Client from "../Models/Client.js";
 import Order from "../Models/Order.js"
 import ApiPayInvoice from "../Models/ApiPayInvoice.js";
+import PaymentSession from "../PaymentSession.js";
 import nodemailer from "nodemailer";
 import bcrypt from "bcrypt";
 import {Expo} from "expo-server-sdk";
@@ -11,6 +12,8 @@ import SupportContacts from "../Models/SupportContacts.js";
 import { sendMasterCallTelegram } from "../telegram/sendMasterCall.js";
 import { createAttemptLimiter } from "../utils/attemptLimiter.js";
 import { findDuplicateClientOrder, withClientOrderLock } from "../utils/clientOrderDuplicate.js";
+import { buildOrderWalletInc } from "../utils/clientWallet.js";
+import { computeOrderTare } from "../utils/couponPurchase.js";
 import { sendSupportTelegram } from "../telegram/sendSupport.js";
 import {
     maskEmailForLog,
@@ -1563,13 +1566,8 @@ export const getClientAddresses = async (req, res) => {
  * не списывались. Здесь paymentMethod заказа и фактическое списание всегда основаны
  * на одном и том же значении — расхождение между ними невозможно.
  */
-/**
- * Цена новой тары (когда клиент не возвращает пустую бутыль в обмен) — должна совпадать
- * с NEW_TARE_PRICE_B19/B12 в tibetskaya_client/src/components/MainOrderCard.tsx.
- * Отдельного конфига под это в БД нет, поэтому значение задублировано намеренно.
- */
-const NEW_TARE_PRICE_B19 = 3500;
-const NEW_TARE_PRICE_B12 = 2500;
+// Цена новой тары — utils/couponPurchase.js#NEW_TARE_PRICE (совпадает с NEW_TARE_PRICE
+// в tibetskaya_client/src/components/home/orderForm.ts; отдельного конфига в БД нет).
 
 /** Код ответа, по которому приложение показывает модалку «Подтвердите АВР» (см. client.avrBlocked). */
 const AVR_BLOCKED_CODE = "AVR_BLOCKED";
@@ -1614,15 +1612,7 @@ async function createClientOrderCoreUnlocked({
     // Если клиент не возвращает пустую бутыль (или это старый флоу, который вообще
     // не спрашивает про тару — repeat-заказ, AddOrderScreen, CRM), считаем тару
     // полностью обменной по умолчанию — это сохраняет прежнее поведение (без доплаты).
-    const exchangedB19 = Number.isFinite(Number(emptyBottles?.b19))
-        ? Math.max(0, Number(emptyBottles.b19))
-        : Number(products.b19 || 0);
-    const exchangedB12 = Number.isFinite(Number(emptyBottles?.b12))
-        ? Math.max(0, Number(emptyBottles.b12))
-        : Number(products.b12 || 0);
-    const newTareB19 = Math.max(0, Number(products.b19 || 0) - exchangedB19);
-    const newTareB12 = Math.max(0, Number(products.b12 || 0) - exchangedB12);
-    const tareSum = newTareB19 * NEW_TARE_PRICE_B19 + newTareB12 * NEW_TARE_PRICE_B12;
+    const { exchangedB19, exchangedB12, tareSum } = computeOrderTare(products, emptyBottles);
 
     const sum =
         Number(products.b12) * Number(client.price12) +
@@ -1639,6 +1629,7 @@ async function createClientOrderCoreUnlocked({
     const duplicate = await findDuplicateClientOrder({
         OrderModel: Order,
         ApiPayInvoiceModel: ApiPayInvoice,
+        PaymentSessionModel: PaymentSession,
         clientId: client._id,
         dates: [resolvedD, date?.d],
         actual: address?.actual,
@@ -1724,24 +1715,13 @@ async function createClientOrderCoreUnlocked({
 
     await order.save();
 
-    client.bonus = client.bonus + 50
-    if (paymentMethod === "balance") {
-        client.balance = client.balance - sum
-    }
-    if (paymentMethod === "coupon") {
-        if (Number(products.b12) > 0) {
-            client.paidBootlesFor12 = client.paidBootlesFor12 - Number(products.b12)
-        }
-        if (Number(products.b19) > 0) {
-            client.paidBootlesFor19 = client.paidBootlesFor19 - Number(products.b19)
-        }
-        if (tareSum > 0) {
-            client.balance = client.balance - tareSum
-        }
-    }
-    client.appOrdersPlacedCount = (client.appOrdersPlacedCount || 0) + 1;
-    const placedCount = client.appOrdersPlacedCount;
-    await client.save();
+    // $inc, а не чтение + save: пополнение Kaspi/Forte, пришедшее в это же время, иначе затиралось бы
+    const updatedClient = await Client.findOneAndUpdate(
+        { _id: client._id },
+        { $inc: buildOrderWalletInc({ paymentMethod, products, sum, tareSum }) },
+        { new: true }
+    );
+    const placedCount = updatedClient?.appOrdersPlacedCount ?? 0;
 
     return {
         success: true,
@@ -1749,7 +1729,7 @@ async function createClientOrderCoreUnlocked({
         showReferralModal: placedCount > 0 && placedCount % 3 === 0,
         appOrdersPlacedCount: placedCount,
         order,
-        client,
+        client: updatedClient || client,
         naturalFranchisee,
     };
 }

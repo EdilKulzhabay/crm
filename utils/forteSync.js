@@ -5,12 +5,23 @@
  * возврат клиента (/api/payment/forte/return), опрос приложения (/api/payment/session-status)
  * и cron (utils/forteSessionsWatcher.js). Все три могут сработать одновременно —
  * зачисление идёт только после атомарного pending → success, ровно один раз.
+ *
+ * Если приложение передало черновик заказа (PaymentSession.pendingOrderDraft), заказ создаётся
+ * здесь же, сразу после зачисления — как у Kaspi (ApiPayController): клиент мог закрыть окно
+ * оплаты, пока банк подтверждал платёж. Приложение, отправив тот же заказ позже, получает
+ * «Заказ на эту дату уже существует» и считает это успехом (utils/clientOrderDuplicate.js).
  */
 
 import Client from "../Models/Client.js";
+import ClientOperationLog from "../Models/ClientOperationLog.js";
+import { buildCreditOperationLogs, buildPaymentCreditInc } from "./couponPurchase.js";
 import ClientPayment from "../Models/ClientPayment.js";
 import PaymentSession from "../PaymentSession.js";
 import { forteClient, FORTE_CURRENCY, mapForteStatus } from "./forteClient.js";
+import { ORDER_EXISTS_CODES } from "./clientOrderDuplicate.js";
+
+/** Заказ уже есть (клиент успел оформить сам) — не ошибка */
+const ORDER_ALREADY_EXISTS = new Set([ORDER_EXISTS_CODES.createdAfterPayment, ORDER_EXISTS_CODES.duplicate]);
 
 /** Приложение опрашивает каждые 2,5 с — банк спрашиваем не чаще */
 export const FORTE_MIN_CHECK_INTERVAL_MS = 3_000;
@@ -36,8 +47,22 @@ export const defaultForteSyncRepository = {
             { $set: { status, ...(coInvId && { coInvId }) } },
             { new: true }
         ).lean(),
-    incrementBalance: (clientId, amount) =>
-        Client.findOneAndUpdate({ _id: clientId }, { $inc: { balance: amount } }, { new: true }).lean(),
+    /** $inc из buildPaymentCreditInc: деньги на баланс или купленные талоны */
+    creditClient: (clientId, inc) =>
+        Client.findOneAndUpdate({ _id: clientId }, { $inc: inc }, { new: true }).lean(),
+    createOperationLogs: (rows) => ClientOperationLog.insertMany(rows),
+    /** Атомарно: заказ из черновика создаётся не больше одного раза. null — уже создавался */
+    claimPendingOrder: (sessionId) =>
+        PaymentSession.findOneAndUpdate(
+            { _id: sessionId, pendingOrderApplied: { $ne: true } },
+            { $set: { pendingOrderApplied: true } },
+            { new: true }
+        ).lean(),
+    createPendingOrder: async (draft, clientId) => {
+        // Динамически: MobileController тянет почти весь бэкенд, а forteSync импортируют и тесты
+        const { createClientOrderCore } = await import("../Controllers/MobileController.js");
+        return createClientOrderCore({ ...draft, clientId });
+    },
     createClientPayment: (data) => ClientPayment.create(data),
     notifyClient: async (client, payload) => {
         const tokens = collectClientFcmTokens(client);
@@ -74,17 +99,51 @@ export function createForteSync({
         }
     }
 
+    /** Заказ из черновика после зачисления; ошибки только в лог — деньги уже на балансе */
+    async function completePendingOrder(session) {
+        if (!session.pendingOrderDraft) return;
+        try {
+            const claimed = await repo.claimPendingOrder(session._id);
+            if (!claimed) return;
+            const result = await repo.createPendingOrder(session.pendingOrderDraft, session.clientId);
+            if (!result?.success && !ORDER_ALREADY_EXISTS.has(result?.code)) {
+                logger.error("[Forte] заказ после оплаты не создан:", session.orderId, result?.message);
+            }
+        } catch (error) {
+            logger.error("[Forte] заказ после оплаты:", session.orderId, error?.message);
+        }
+    }
+
     async function applySuccess(session, rawStatus) {
         const claimed = await repo.claimSession(session._id, "success", session.forteOrderId);
         if (!claimed) return;
 
-        // Зачисляем сумму, которую создали сами и сверили с банком, а не из запроса
-        const client = await repo.incrementBalance(session.clientId, session.amount);
+        // Зачисляем сумму, которую создали сами и сверили с банком, а не из запроса.
+        // Покупка талонов — бутыли по снимку цены, остаток на баланс
+        const inc = buildPaymentCreditInc(session.amount, session.couponPurchase);
+        const client = await repo.creditClient(session.clientId, inc);
         if (!client) {
             logger.error("[Forte] клиент не найден, оплата не зачислена:", session.orderId, String(session.clientId));
         }
         await recordPayment(session, "success", rawStatus);
         if (!client) return;
+        if (session.couponPurchase) {
+            try {
+                await repo.createOperationLogs(
+                    buildCreditOperationLogs({
+                        clientId: session.clientId,
+                        inc,
+                        updatedClient: client,
+                        changedBy: "Forte (приложение)",
+                        reason: `Покупка талонов, оплата ${session.orderId}`,
+                    })
+                );
+            } catch (error) {
+                logger.error("[Forte] журнал покупки талонов:", session.orderId, error?.message);
+            }
+        }
+        // До ответа «успех»: приложение, закрыв окно оплаты, сразу отправляет тот же заказ
+        await completePendingOrder(session);
         try {
             await repo.notifyClient(client, {
                 orderId: session.orderId,

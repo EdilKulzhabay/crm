@@ -12,6 +12,9 @@ import { randomBytes } from "crypto";
 import PaymentSession from "../PaymentSession.js";
 import { forteClient, FORTE_CURRENCY, isForteConfigured } from "../utils/forteClient.js";
 import { FORTE_ORDER_PREFIX, syncForteSession } from "../utils/forteSync.js";
+import Client from "../Models/Client.js";
+import { toStoredPendingOrderDraft } from "../utils/pendingOrderDraft.js";
+import { CouponPurchaseError, resolveCouponPurchase, toStoredCouponPurchase } from "../utils/couponPurchase.js";
 import PaymentDiagnostic from "../Models/PaymentDiagnostic.js";
 import { createAttemptLimiter } from "../utils/attemptLimiter.js";
 import {
@@ -49,14 +52,30 @@ function redirectUrlFor(orderId) {
 }
 
 /**
- * POST /api/payment/forte/widget-config { amount }
+ * POST /api/payment/forte/widget-config { amount, pendingOrderDraft? }
  * Ответ как у PayPlus widget-config, чтобы PaymentWebView работал одинаково.
+ * pendingOrderDraft — заказ, который сервер создаст сам сразу после зачисления (utils/forteSync.js).
+ * purchaseCoupons: true — докупить недостающие на этот заказ талоны: сумму считает сервер
+ * (utils/couponPurchase.js), amount из запроса не используется.
  */
 export const createForteWidgetConfig = async (req, res) => {
     if (!isForteConfigured()) {
         return res.status(503).json({ success: false, message: "Оплата через Forte пока не настроена" });
     }
-    const amount = parseTopUpAmount(req.body?.amount);
+    const pendingOrderDraft = toStoredPendingOrderDraft(req.body?.pendingOrderDraft);
+    let couponPlan = null;
+    if (req.body?.purchaseCoupons === true) {
+        try {
+            couponPlan = await resolveCouponPurchase({ ClientModel: Client, clientId: req.userId, draft: pendingOrderDraft });
+        } catch (error) {
+            if (error instanceof CouponPurchaseError) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
+            console.error("[Forte] покупка талонов:", { clientId: String(req.userId), error: error?.message });
+            return res.status(500).json({ success: false, message: "Не удалось создать платёж. Попробуйте позже." });
+        }
+    }
+    const amount = parseTopUpAmount(couponPlan ? couponPlan.amount : req.body?.amount);
     if (amount === null) {
         return res.status(400).json({
             success: false,
@@ -80,6 +99,8 @@ export const createForteWidgetConfig = async (req, res) => {
             forteOrderId: order.forteOrderId,
             fortePassword: order.fortePassword,
             forteStatus: order.status,
+            pendingOrderDraft,
+            couponPurchase: toStoredCouponPurchase(couponPlan),
         });
         return res.json({ success: true, paymentUrl: order.paymentUrl, orderId });
     } catch (error) {

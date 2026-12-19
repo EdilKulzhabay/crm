@@ -21,6 +21,15 @@ import CourierAggregator from "../Models/CourierAggregator.js";
 import User from "../Models/User.js";
 import { createClientOrderCore } from "./MobileController.js";
 import { ORDER_EXISTS_CODES } from "../utils/clientOrderDuplicate.js";
+import { isOwnedByClient, toStoredPendingOrderDraft } from "../utils/pendingOrderDraft.js";
+import {
+    buildCreditOperationLogs,
+    buildPaymentCreditInc,
+    CouponPurchaseError,
+    resolveCouponPurchase,
+    toStoredCouponPurchase,
+} from "../utils/couponPurchase.js";
+import ClientOperationLog from "../Models/ClientOperationLog.js";
 import {
     createQrInvoice as apipayCreateQrInvoice,
     getInvoice as apipayGetInvoice,
@@ -44,31 +53,64 @@ function isOk(status) {
     return status >= 200 && status < 300;
 }
 
-/** Минимальная валидация черновика заказа, который нужно создать после пополнения. */
-function isValidPendingOrderDraft(draft) {
-    return (
-        draft &&
-        typeof draft === "object" &&
-        draft.address &&
-        typeof draft.address === "object" &&
-        draft.products &&
-        typeof draft.products === "object" &&
-        (draft.opForm === "credit" || draft.opForm === "coupon")
-    );
+/** Что из счёта видит клиентское приложение (без webhook-событий и ответов ApiPay) */
+function toClientInvoice(doc) {
+    return {
+        _id: doc._id,
+        id: doc._id,
+        apipayInvoiceId: doc.apipayInvoiceId,
+        amount: doc.amount,
+        status: doc.status,
+        paidAt: doc.paidAt || null,
+        qrTokenUrl: doc.qrTokenUrl || null,
+        qrExpiresAt: doc.qrExpiresAt || null,
+        pendingOrderApplied: doc.pendingOrderApplied === true,
+    };
+}
+
+/** :id — наш _id или apipayInvoiceId */
+async function findInvoiceByParam(id) {
+    let doc = null;
+    if (/^[0-9]+$/.test(id)) {
+        doc = await ApiPayInvoice.findOne({ apipayInvoiceId: Number(id) });
+    }
+    if (!doc) doc = await ApiPayInvoice.findById(id).catch(() => null);
+    return doc;
 }
 
 /**
  * POST /api/apipay/qr/create
  * Body:
  *  - amount:   number   — сумма в KZT (обязательно).
- *  - clientId: ObjectId — id клиента CRM, которому при оплате пополнится balance (обязательно).
+ *  - clientId: ObjectId — необязательно; клиент берётся из токена, чужой clientId — 403.
  *  - pendingOrderDraft: object (опционально) — черновик заказа мобильного приложения
  *    (тот же формат, что и тело addOrderClientMobile), который нужно создать сразу
  *    после зачисления баланса — даже если клиент не вернётся в приложение.
+ *  - purchaseCoupons: true (опционально) — докупить недостающие на этот заказ талоны:
+ *    сумму считает сервер (utils/couponPurchase.js), amount из запроса не используется.
  */
 export const createQrInvoice = async (req, res) => {
     try {
-        const { amount, clientId, pendingOrderDraft } = req.body || {};
+        const { amount: requestedAmount, clientId: bodyClientId, pendingOrderDraft, purchaseCoupons } = req.body || {};
+        // Пополняем только себя: иначе по чужому clientId можно создать счёт с заказом на чужой адрес
+        if (bodyClientId && !isOwnedByClient(bodyClientId, req.userId)) {
+            return res.status(403).json({ success: false, message: "Нет доступа" });
+        }
+        const clientId = req.userId;
+        const storedDraft = toStoredPendingOrderDraft(pendingOrderDraft);
+
+        let couponPlan = null;
+        if (purchaseCoupons === true) {
+            try {
+                couponPlan = await resolveCouponPurchase({ ClientModel: Client, clientId, draft: storedDraft });
+            } catch (error) {
+                if (error instanceof CouponPurchaseError) {
+                    return res.status(400).json({ success: false, message: error.message });
+                }
+                throw error;
+            }
+        }
+        const amount = couponPlan ? couponPlan.amount : requestedAmount;
 
         if (!amount || Number(amount) <= 0) {
             return res.status(400).json({
@@ -76,19 +118,13 @@ export const createQrInvoice = async (req, res) => {
                 message: "Укажите amount (> 0)",
             });
         }
-        if (!clientId) {
-            return res.status(400).json({
-                success: false,
-                message: "Укажите clientId",
-            });
-        }
-
         const payload = { amount: Number(amount) };
 
         console.log("[ApiPay] createQrInvoice REQUEST:", {
             amount: payload.amount,
             clientId,
-            hasPendingOrderDraft: isValidPendingOrderDraft(pendingOrderDraft),
+            hasPendingOrderDraft: storedDraft !== null,
+            couponPurchase: toStoredCouponPurchase(couponPlan),
         });
 
         const { status, data } = await apipayCreateQrInvoice(payload);
@@ -113,7 +149,8 @@ export const createQrInvoice = async (req, res) => {
             qrExpiresAt: data.qr_expires_at ? new Date(data.qr_expires_at) : null,
             isSandbox: !!data.is_sandbox,
             lastResponse: data,
-            pendingOrderDraft: isValidPendingOrderDraft(pendingOrderDraft) ? pendingOrderDraft : null,
+            pendingOrderDraft: storedDraft,
+            couponPurchase: toStoredCouponPurchase(couponPlan),
         });
 
         console.log("[ApiPay] createQrInvoice SUCCESS:", {
@@ -145,22 +182,20 @@ export const createQrInvoice = async (req, res) => {
 };
 
 /**
- * GET /api/apipay/qr/:id?sync=1
+ * GET /api/apipay/qr/:id?sync=1 (клиент из токена, только свой счёт)
  * :id — наш _id (локальный) ИЛИ apipayInvoiceId.
  * Если ?sync=1 — дополнительно сходит в ApiPay и обновит статус локально.
+ * Оплаченный счёт обрабатывается здесь же, как webhook (зачисление и заказ из черновика):
+ * иначе приложение видело «paid» раньше webhook-а и отправляло заказ без денег на балансе.
  */
 export const getQrInvoice = async (req, res) => {
     try {
         const { id } = req.params;
         const sync = req.query?.sync === "1" || req.query?.sync === "true";
 
-        let doc = null;
-        if (/^[0-9]+$/.test(id)) {
-            doc = await ApiPayInvoice.findOne({ apipayInvoiceId: Number(id) });
-        }
-        if (!doc) doc = await ApiPayInvoice.findById(id).catch(() => null);
-
-        if (!doc) {
+        let doc = await findInvoiceByParam(id);
+        // Чужой счёт — как несуществующий: номера счетов идут подряд
+        if (!doc || !isOwnedByClient(doc.client, req.userId)) {
             return res
                 .status(404)
                 .json({ success: false, message: "Счёт не найден" });
@@ -168,7 +203,14 @@ export const getQrInvoice = async (req, res) => {
 
         if (sync) {
             const { status, data } = await apipayGetInvoice(doc.apipayInvoiceId);
-            if (isOk(status)) {
+            if (isOk(status) && data?.status === "paid") {
+                // Атомарный claim внутри: webhook, пришедший одновременно, второй раз не зачислит
+                await handleInvoiceStatusChanged({
+                    event: "invoice.sync",
+                    invoice: { ...data, id: doc.apipayInvoiceId },
+                });
+                doc = (await ApiPayInvoice.findById(doc._id)) || doc;
+            } else if (isOk(status)) {
                 doc.status = data.status || doc.status;
                 doc.kaspiInvoiceId = data.kaspi_invoice_id || doc.kaspiInvoiceId;
                 doc.paidAt = data.paid_at ? new Date(data.paid_at) : doc.paidAt;
@@ -182,7 +224,7 @@ export const getQrInvoice = async (req, res) => {
             }
         }
 
-        return res.json({ success: true, invoice: doc });
+        return res.json({ success: true, invoice: toClientInvoice(doc) });
     } catch (err) {
         console.error("[ApiPay] getQrInvoice ERROR:", err?.message);
         return res.status(500).json({
@@ -199,13 +241,8 @@ export const getQrInvoice = async (req, res) => {
 export const cancelQrInvoice = async (req, res) => {
     try {
         const { id } = req.params;
-        let doc = null;
-        if (/^[0-9]+$/.test(id)) {
-            doc = await ApiPayInvoice.findOne({ apipayInvoiceId: Number(id) });
-        }
-        if (!doc) doc = await ApiPayInvoice.findById(id).catch(() => null);
-
-        if (!doc) {
+        const doc = await findInvoiceByParam(id);
+        if (!doc || !isOwnedByClient(doc.client, req.userId)) {
             return res
                 .status(404)
                 .json({ success: false, message: "Счёт не найден" });
@@ -223,7 +260,7 @@ export const cancelQrInvoice = async (req, res) => {
         doc.lastResponse = data;
         await doc.save();
 
-        return res.json({ success: true, invoice: doc });
+        return res.json({ success: true, invoice: toClientInvoice(doc) });
     } catch (err) {
         console.error("[ApiPay] cancelQrInvoice ERROR:", err?.message);
         return res.status(500).json({
@@ -618,11 +655,18 @@ async function topUpClientBalance(doc, inv) {
         return;
     }
 
+    // $inc, а не чтение + save: параллельное списание заказа иначе затирало бы пополнение.
+    // Покупка талонов — бутыли, остаток на баланс (utils/couponPurchase.js)
+    const inc = buildPaymentCreditInc(amount, doc.couponPurchase);
     let client;
     try {
-        client = await Client.findById(doc.client);
+        client = await Client.findOneAndUpdate(
+            { _id: doc.client },
+            { $inc: inc },
+            { new: true }
+        );
     } catch (e) {
-        console.error("[ApiPay] topUpClientBalance: Client.findById error:", e?.message);
+        console.error("[ApiPay] topUpClientBalance: $inc balance error:", e?.message);
         return;
     }
 
@@ -634,13 +678,21 @@ async function topUpClientBalance(doc, inv) {
         return;
     }
 
-    const prevBalance = Number(client.balance) || 0;
-    client.balance = prevBalance + amount;
-    try {
-        await client.save();
-    } catch (e) {
-        console.error("[ApiPay] topUpClientBalance: client.save error:", e?.message);
-        return;
+    const prevBalance = (Number(client.balance) || 0) - (inc.balance || 0);
+    if (doc.couponPurchase) {
+        try {
+            await ClientOperationLog.insertMany(
+                buildCreditOperationLogs({
+                    clientId: client._id,
+                    inc,
+                    updatedClient: client,
+                    changedBy: "Kaspi (приложение)",
+                    reason: `Покупка талонов, счёт Kaspi ${doc.apipayInvoiceId}`,
+                })
+            );
+        } catch (e) {
+            console.error("[ApiPay] журнал покупки талонов:", e?.message);
+        }
     }
 
     console.log("[ApiPay] balance top-up SUCCESS:", {

@@ -94,6 +94,14 @@ const ApiPayInvoiceSchema = new mongoose.Schema(
             type: mongoose.Schema.Types.Mixed,
             default: null,
         },
+        /**
+         * Покупка недостающих талонов (utils/couponPurchase.js): при оплате клиенту начисляются
+         * бутыли { b19, b12 } по снимку цены, остаток суммы — на баланс. null — обычное пополнение.
+         */
+        couponPurchase: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null,
+        },
         /** Идемпотентность: true, если по pendingOrderDraft уже была предпринята попытка создать заказ */
         pendingOrderApplied: {
             type: Boolean,

@@ -109,7 +109,10 @@ const createRepo = (session = {}) => {
         client: { _id: "c1", balance: 1000 },
         payments: [],
         pushes: [],
+        orders: [],
+        logs: [],
         bankChecks: 0,
+        orderResult: { success: true },
     };
     return {
         state,
@@ -123,12 +126,27 @@ const createRepo = (session = {}) => {
             state.session = { ...state.session, status };
             return { ...state.session };
         },
-        incrementBalance: async (_id, amount) => {
-            state.client = { ...state.client, balance: state.client.balance + amount };
+        creditClient: async (_id, inc) => {
+            const next = { ...state.client };
+            for (const [field, delta] of Object.entries(inc)) next[field] = (next[field] || 0) + delta;
+            state.client = next;
             return { ...state.client };
         },
+        createOperationLogs: async (rows) => state.logs.push(...rows),
         createClientPayment: async (data) => state.payments.push(data),
         notifyClient: async (_client, payload) => state.pushes.push(payload),
+        claimPendingOrder: async () => {
+            await Promise.resolve();
+            if (state.session.pendingOrderApplied) return null;
+            state.session = { ...state.session, pendingOrderApplied: true };
+            return { ...state.session };
+        },
+        createPendingOrder: async (draft, clientId) => {
+            // Заказ создаётся уже после зачисления — баланс к этому моменту пополнен
+            state.orders.push({ draft, clientId, balanceAtOrder: state.client.balance });
+            if (state.orderResult instanceof Error) throw state.orderResult;
+            return state.orderResult;
+        },
     };
 };
 
@@ -143,6 +161,64 @@ const silentLogger = { error: () => {} };
 const NOW = 1_700_000_000_000;
 
 describe("syncForteSession", () => {
+    const DRAFT = { address: { actual: "Абая 10" }, products: { b19: 2 }, opForm: "credit", date: { d: "2026-12-20" } };
+
+    test("черновик заказа: заказ создаётся один раз после зачисления, даже при параллельных проверках", async () => {
+        const repo = createRepo({ pendingOrderDraft: DRAFT });
+        const { syncForteSession } = createForteSync({ repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: silentLogger, now: () => NOW });
+        await Promise.all([
+            syncForteSession("FB1", { force: true }),
+            syncForteSession("FB1", { force: true }),
+        ]);
+        assert.equal(repo.state.orders.length, 1);
+        assert.deepEqual(repo.state.orders[0], { draft: DRAFT, clientId: "c1", balanceAtOrder: 6000 });
+        assert.equal(repo.state.pushes.length, 1);
+    });
+
+    test("покупка талонов: начисляются бутыли, остаток на баланс, журнал, затем заказ", async () => {
+        const couponPurchase = { b19: 2, b12: 0, price19: 1500, price12: 1200, couponAmount: 3000 };
+        const repo = createRepo({ pendingOrderDraft: { ...DRAFT, opForm: "coupon" }, couponPurchase, amount: 5000 });
+        const { syncForteSession } = createForteSync({ repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: silentLogger, now: () => NOW });
+        await syncForteSession("FB1", { force: true });
+        assert.equal(repo.state.client.paidBootlesFor19, 2);
+        assert.equal(repo.state.client.balance, 3000);
+        assert.deepEqual(repo.state.logs.map((row) => [row.field, row.oldValue, row.newValue]), [
+            ["paidBootlesFor19", 0, 2],
+            ["balance", 1000, 3000],
+        ]);
+        assert.equal(repo.state.orders.length, 1);
+    });
+
+    test("без черновика заказ не создаётся", async () => {
+        const repo = createRepo();
+        const { syncForteSession } = createForteSync({ repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: silentLogger, now: () => NOW });
+        await syncForteSession("FB1", { force: true });
+        assert.equal(repo.state.orders.length, 0);
+    });
+
+    test("заказ не создался — деньги зачислены, ошибка в лог, ответ success", async () => {
+        const repo = createRepo({ pendingOrderDraft: DRAFT });
+        repo.state.orderResult = new Error("db down");
+        const errors = [];
+        const { syncForteSession } = createForteSync({
+            repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: { error: (...args) => errors.push(args) }, now: () => NOW,
+        });
+        assert.equal(await syncForteSession("FB1", { force: true }), "success");
+        assert.equal(repo.state.client.balance, 6000);
+        assert.equal(errors.length, 1);
+    });
+
+    test("заказ уже оформлен клиентом — не ошибка", async () => {
+        const repo = createRepo({ pendingOrderDraft: DRAFT });
+        repo.state.orderResult = { success: false, code: "ORDER_DUPLICATE", message: "уже есть" };
+        const errors = [];
+        const { syncForteSession } = createForteSync({
+            repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: { error: (...args) => errors.push(args) }, now: () => NOW,
+        });
+        await syncForteSession("FB1", { force: true });
+        assert.equal(errors.length, 0);
+    });
+
     test("FullyPaid: зачисляет сумму сессии, журнал и push", async () => {
         const repo = createRepo();
         const { syncForteSession } = createForteSync({ repo, bank: bankWith({ status: "FullyPaid" }, repo), logger: silentLogger, now: () => NOW });

@@ -17,6 +17,15 @@ const PaymentSessionSchema = new mongoose.Schema(
         forteStatus: { type: String },
         /** Когда последний раз спрашивали банк */
         forteCheckedAt: { type: Date },
+        /**
+         * Forte: черновик заказа из приложения (тело addOrderClientMobile без clientId) —
+         * сервер создаёт заказ сразу после зачисления, даже если клиент закрыл окно оплаты.
+         */
+        pendingOrderDraft: { type: mongoose.Schema.Types.Mixed, default: null },
+        /** Покупка недостающих талонов, как ApiPayInvoice.couponPurchase; null — обычное пополнение */
+        couponPurchase: { type: mongoose.Schema.Types.Mixed, default: null },
+        /** Заказ из черновика уже создавался (атомарный claim, ровно одна попытка) */
+        pendingOrderApplied: { type: Boolean, default: false },
     },
     { timestamps: true }
 );

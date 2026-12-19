@@ -73,6 +73,21 @@ describe("findDuplicateClientOrder", () => {
         });
     });
 
+    test("заказ создал сервер после оплаты Forte — тоже успех, а не дубль", async () => {
+        const sessions = fakeModel([{ pendingOrderDraft: { address: { actual: ADDRESS } } }]);
+        const result = await findDuplicateClientOrder({
+            ...params([{ address: { actual: ADDRESS } }]),
+            PaymentSessionModel: sessions,
+        });
+        assert.deepEqual(result, {
+            code: ORDER_EXISTS_CODES.createdAfterPayment,
+            message: ORDER_CREATED_AFTER_PAYMENT_MESSAGE,
+        });
+        assert.equal(sessions.filters[0].clientId, "client-1");
+        assert.equal(sessions.filters[0].provider, "forte");
+        assert.equal(sessions.filters[0].pendingOrderApplied, true);
+    });
+
     test("без адреса или даты проверку не делаем", async () => {
         const noAddress = params([{ address: { actual: "" } }]);
         assert.equal(await findDuplicateClientOrder({ ...noAddress, actual: " " }), null);

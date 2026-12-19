@@ -5,7 +5,8 @@
  * местах по-разному (регистр, пробелы, «квартира»/«офис» у юрлиц), точное сравнение
  * строк пропускало такие дубли.
  *
- * Если дубль создал сам сервер после оплаты Kaspi (pendingOrderDraft, см. ApiPayController),
+ * Если дубль создал сам сервер после оплаты Kaspi или Forte (pendingOrderDraft, см. ApiPayController
+ * и utils/forteSync.js),
  * клиент, вернувшись в приложение, повторяет тот же заказ — это не ошибка: отвечаем прежним
  * текстом, который все версии приложения считают успехом. Настоящий дубль — новым текстом,
  * который приложение показывает как ошибку.
@@ -46,6 +47,7 @@ export const isSameOrderAddress = (left, right) => {
 export async function findDuplicateClientOrder({
     OrderModel,
     ApiPayInvoiceModel,
+    PaymentSessionModel = null,
     clientId,
     dates,
     actual,
@@ -70,16 +72,32 @@ export async function findDuplicateClientOrder({
         return null;
     }
 
-    const paidInvoices = await ApiPayInvoiceModel.find({
-        client: clientId,
-        pendingOrderApplied: true,
-        paidAt: { $gte: new Date(now.getTime() - PAYMENT_CREATED_WINDOW_MS) },
-        "pendingOrderDraft.date.d": { $in: uniqueDates },
-    })
-        .select("pendingOrderDraft.address.actual")
-        .lean();
-    const isCreatedAfterPayment = paidInvoices.some((invoice) =>
-        isSameOrderAddress(invoice.pendingOrderDraft?.address?.actual, actual)
+    const windowStart = new Date(now.getTime() - PAYMENT_CREATED_WINDOW_MS);
+    const draftDateFilter = { "pendingOrderDraft.date.d": { $in: uniqueDates } };
+    const [paidInvoices, paidSessions] = await Promise.all([
+        ApiPayInvoiceModel.find({
+            client: clientId,
+            pendingOrderApplied: true,
+            paidAt: { $gte: windowStart },
+            ...draftDateFilter,
+        })
+            .select("pendingOrderDraft.address.actual")
+            .lean(),
+        // Forte: заказ из черновика создаётся сразу после зачисления (PaymentSession.status success)
+        PaymentSessionModel
+            ? PaymentSessionModel.find({
+                  clientId,
+                  provider: "forte",
+                  pendingOrderApplied: true,
+                  updatedAt: { $gte: windowStart },
+                  ...draftDateFilter,
+              })
+                  .select("pendingOrderDraft.address.actual")
+                  .lean()
+            : [],
+    ]);
+    const isCreatedAfterPayment = [...paidInvoices, ...paidSessions].some((payment) =>
+        isSameOrderAddress(payment.pendingOrderDraft?.address?.actual, actual)
     );
 
     return isCreatedAfterPayment
