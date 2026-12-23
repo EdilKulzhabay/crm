@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { CLIENT_SOURCE_PATTERN, OWN_CLIENT_SOURCE } from "./Client.js";
 
 const OrderSchema = new mongoose.Schema(
     {
@@ -15,6 +16,16 @@ const OrderSchema = new mongoose.Schema(
                 type: String,
             },
             actual: {
+                type: String,
+            },
+            /** Части actual — есть только у заказов, где адрес меняли на странице заказа */
+            street: {
+                type: String,
+            },
+            house: {
+                type: String,
+            },
+            apartment: {
                 type: String,
             },
             link: {
@@ -180,6 +191,18 @@ const OrderSchema = new mongoose.Schema(
             type: Date,
             default: null
         },
+        /**
+         * Источник клиента на момент создания заказа (снимок Client.sourceCompany):
+         * OWN_CLIENT_SOURCE — наш клиент, иначе код компании ("vodoley"). Старые заказы Vodoley —
+         * migrations/set_order_source_company.js; у остальных старых заказов поля нет (= наш).
+         */
+        sourceCompany: {
+            type: String,
+            default: OWN_CLIENT_SOURCE,
+            lowercase: true,
+            trim: true,
+            match: CLIENT_SOURCE_PATTERN,
+        },
         chatMessages: [{
             text: {
                 type: String,
@@ -251,5 +274,7 @@ OrderSchema.index({ client: 1, "date.d": -1 });
 OrderSchema.index({ courierAggregator: 1, "date.d": -1 });
 // Список заказов, где клиент вернул пустых больше полных, за период (CRM суперадмина)
 OrderSchema.index({ deliveredTime: -1 });
+// Заказы клиентов компании-источника (миграция, фильтр «Источник» в списках заказов)
+OrderSchema.index({ sourceCompany: 1 });
 
 export default mongoose.model("Order", OrderSchema);

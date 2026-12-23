@@ -1,4 +1,4 @@
-import { CLIENT_SOURCE_PATTERN, OWN_CLIENT_SOURCE } from "../Models/Client.js";
+import Client, { CLIENT_SOURCE_PATTERN, OWN_CLIENT_SOURCE } from "../Models/Client.js";
 
 /** Значение фильтра «все компании» (и пустое значение — тоже все) */
 export const ALL_CLIENT_SOURCES = "all";
@@ -29,4 +29,23 @@ export function clientSourceCondition(value) {
 export function listClientSources(codes) {
     const others = [...new Set(codes.filter((code) => code && code !== OWN_CLIENT_SOURCE))].sort();
     return [OWN_CLIENT_SOURCE, ...others];
+}
+
+/**
+ * Order.sourceCompany для нового заказа: источник его клиента.
+ * @param {{ sourceCompany?: string | null } | null | undefined} client
+ * @returns {string}
+ */
+export function orderSourceOf(client) {
+    return client?.sourceCompany || OWN_CLIENT_SOURCE;
+}
+
+/**
+ * То же по id клиента — когда клиент пришёл из тела запроса и его полям верить нельзя.
+ * @param {unknown} clientId
+ * @returns {Promise<string>}
+ */
+export async function loadOrderSource(clientId) {
+    const client = await Client.findById(clientId).select("sourceCompany").lean();
+    return orderSourceOf(client);
 }

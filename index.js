@@ -358,6 +358,7 @@ app.post("/getOrdersForExcel", checkAuth, OrderController.getOrdersForExcel);
 app.post("/getClientOrdersForExcel", checkAuth, OrderController.getClientOrdersForExcel);
 app.post("/getOrderDataForId", OrderController.getOrderDataForId);
 app.post("/updateOrder", checkAuth, OrderController.updateOrder);
+app.post("/updateOrderAddress", checkAuth, OrderController.updateOrderAddress);
 app.post("/updateOrderTransfer", OrderController.updateOrderTransfer);
 app.post("/getCompletedOrders", checkAuth, OrderController.getCompletedOrders)
 app.post("/deleteOrder", checkAuth, OrderController.deleteOrder)

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ClientSourceError, clientSourceCondition, listClientSources } from "../clientSource.js";
+import { ClientSourceError, clientSourceCondition, listClientSources, orderSourceOf } from "../clientSource.js";
 
 test("clientSourceCondition: no filter for all/empty", () => {
     for (const value of [undefined, null, "", "all"]) assert.equal(clientSourceCondition(value), null);
@@ -26,4 +26,10 @@ test("listClientSources: own first, others sorted, empties dropped", () => {
         "aqua",
         "vodoley",
     ]);
+});
+
+test("orderSourceOf: источник клиента, без поля — наш", () => {
+    assert.equal(orderSourceOf({ sourceCompany: "vodoley" }), "vodoley");
+    assert.equal(orderSourceOf({}), "tibetskaya");
+    assert.equal(orderSourceOf(null), "tibetskaya");
 });

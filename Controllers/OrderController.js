@@ -9,7 +9,10 @@ import { pushNotification } from "../pushNotification.js";
 import getLocationsLogicQueue from "../utils/getLocationsLogicQueue.js";
 import CourierAggregator from "../Models/CourierAggregator.js";
 import { getDateAlmaty } from "../utils/dateUtils.js";
-import { DELETABLE_ORDER_FILTER, isOrderDeletionBlocked } from "../utils/orderCourierAssignment.js";
+import { DELETABLE_ORDER_FILTER, FINISHED_ORDER_STATUSES, isOrderDeletionBlocked } from "../utils/orderCourierAssignment.js";
+import { ClientSourceError, clientSourceCondition, loadOrderSource } from "../utils/clientSource.js";
+import { canUserAccessClient } from "../utils/crmClientAccess.js";
+import { OrderAddressError, courierOrderAddressSet, parseOrderAddress } from "../utils/orderAddress.js";
 
 const ORDER_ASSIGNED_DELETE_MESSAGE = "Заказ назначен курьеру — удалить нельзя. Сначала снимите заказ с курьера.";
 // import queueOrTools from "../orToolsQueue.js";
@@ -70,7 +73,9 @@ export const addOrder = async (req, res) => {
             // income: Number(products.b12 || 0) * Number(process.env.Reward12) + Number(products.b19 || 0) * Number(process.env.Reward19)
             income: sum,
             clientPhone: clientPhone,
-            isUrgent: previousOrdersCount === 0
+            isUrgent: previousOrdersCount === 0,
+            // client пришёл из тела запроса — источник берём из базы
+            sourceCompany: await loadOrderSource(client._id),
         });
 
         await order.save();
@@ -226,7 +231,8 @@ export const addOrder2 = async (req, res) => {
             comment: comment || "",
             transferred,
             transferredFranchise,
-            status: "delivered"
+            status: "delivered",
+            sourceCompany: await loadOrderSource(client._id),
         });
 
         await order.save();
@@ -255,7 +261,7 @@ export const addOrder2 = async (req, res) => {
 export const getOrders = async (req, res) => {
     try {
         const id = req.userId;
-        const { page, startDate, endDate, search, searchStatus, searchF, sa } =
+        const { page, startDate, endDate, search, searchStatus, searchF, sa, source } =
             req.body;
 
         const limit = 5;
@@ -267,6 +273,9 @@ export const getOrders = async (req, res) => {
             "date.d": { $gte: startDate, $lte: endDate },
             status: { $nin: ["delivered", "cancelled"] },
         }
+
+        const sourceCondition = clientSourceCondition(source);
+        if (sourceCondition) filter.sourceCompany = sourceCondition;
 
         // Добавляем фильтр по франчайзи для админа
         if (user.role === "admin") {
@@ -354,6 +363,7 @@ export const getOrders = async (req, res) => {
 
         res.json({ orders, totalOrders });
     } catch (error) {
+        if (error instanceof ClientSourceError) return res.status(400).json({ message: error.message });
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",
@@ -668,6 +678,75 @@ export const updateOrder = async (req, res) => {
     }
 };
 
+/**
+ * Страница заказа CRM: изменить адрес заказа
+ * ({orderId, address: {name, street, house, apartment, link, point}}). Карточка клиента не меняется.
+ * Доставленный/отменённый заказ не меняется. Если заказ у курьера-агрегатора — адрес
+ * меняется и в его текущем заказе, и в очереди (приложение курьера читает эти копии).
+ */
+export const updateOrderAddress = async (req, res) => {
+    try {
+        const { orderId, address: addressInput } = req.body;
+        if (!mongoose.Types.ObjectId.isValid(String(orderId))) {
+            return res.status(400).json({ success: false, message: "Некорректные данные" });
+        }
+        const [user, order] = await Promise.all([
+            User.findById(req.userId).select("role").lean(),
+            Order.findById(orderId).select("client franchisee status address").lean(),
+        ]);
+        // Чужой заказ — тоже 404: на 403 CRM (client/src/api.js) разлогинивает пользователя
+        if (!order || req.userType !== "user" || !canUserAccessClient(user, order)) {
+            return res.status(404).json({ success: false, message: "Заказ не найден" });
+        }
+        if (FINISHED_ORDER_STATUSES.includes(order.status)) {
+            return res.status(409).json({ success: false, message: "Заказ уже доставлен или отменён — адрес менять нельзя" });
+        }
+
+        const client = await Client.findById(order.client).select("clientType").lean();
+        const address = parseOrderAddress(addressInput, {
+            currentAddress: order.address,
+            isPhysicalPerson: client?.clientType !== false,
+        });
+
+        // Статус проверяется ещё раз атомарно: курьер мог закрыть заказ, пока мы читали клиента
+        const updated = await Order.findOneAndUpdate(
+            { _id: orderId, status: { $nin: FINISHED_ORDER_STATUSES } },
+            { $set: { address } },
+            { new: true, projection: { courierAggregator: 1 } }
+        ).lean();
+        if (!updated) {
+            return res.status(409).json({ success: false, message: "Заказ уже доставлен или отменён — адрес менять нельзя" });
+        }
+
+        if (updated.courierAggregator) {
+            await updateCourierOrderAddress(updated.courierAggregator, String(orderId), address);
+        }
+
+        res.json({ success: true, message: "Адрес заказа изменён" });
+    } catch (error) {
+        if (error instanceof OrderAddressError) {
+            return res.status(400).json({ success: false, message: error.message });
+        }
+        console.error("updateOrderAddress:", error);
+        res.status(500).json({ success: false, message: "Что-то пошло не так" });
+    }
+};
+
+/** Копии адреса у курьера-агрегатора: текущий заказ (order) и очередь (orders[]) */
+async function updateCourierOrderAddress(courierId, orderId, address) {
+    await Promise.all([
+        CourierAggregator.updateOne(
+            { _id: courierId, "order.orderId": orderId },
+            { $set: courierOrderAddressSet("order", address) }
+        ),
+        CourierAggregator.updateOne(
+            { _id: courierId, "orders.orderId": orderId },
+            { $set: courierOrderAddressSet("orders.$[stop]", address) },
+            { arrayFilters: [{ "stop.orderId": orderId }] }
+        ),
+    ]);
+}
+
 export const updateOrderTransfer = async (req, res) => {
     try {
         const { orderId, change, changeData } = req.body;
@@ -729,7 +808,7 @@ export const updateOrderTransfer = async (req, res) => {
 export const getOrdersForExcel = async (req, res) => {
     try {
         const id = req.userId;
-        const {startDate, endDate, search, searchStatus, searchF} = req.body
+        const {startDate, endDate, search, searchStatus, searchF, source} = req.body
         const user = await User.findById(id)
 
         const today = new Date();
@@ -754,6 +833,9 @@ export const getOrdersForExcel = async (req, res) => {
             status: "delivered",
             "date.d": { $gte: startDate !== "" ? startDate : todayDate, $lte: endDate !== "" ? endDate : tomorrowDate },
         }
+
+        const sourceCondition = clientSourceCondition(source);
+        if (sourceCondition) filter.sourceCompany = sourceCondition;
 
         if (user.role === "admin") {
             filter.$or = [
@@ -812,6 +894,7 @@ export const getOrdersForExcel = async (req, res) => {
 
         res.json({ orders });
     } catch (error) {
+        if (error instanceof ClientSourceError) return res.status(400).json({ message: error.message });
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",
@@ -876,7 +959,7 @@ export const getAdditionalOrders = async (req, res) => {
 export const getCompletedOrders = async (req, res) => {
     try {
         const id = req.userId;
-        const {page, startDate, endDate, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator} = req.body
+        const {page, startDate, endDate, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source} = req.body
 
         const user = await User.findById(id)
         const limit = 5;
@@ -905,6 +988,9 @@ export const getCompletedOrders = async (req, res) => {
             status: "delivered",
             "date.d": { $gte: startDate !== "" ? startDate : todayDate, $lte: endDate !== "" ? endDate : tomorrowDate },
         }
+
+        const sourceCondition = clientSourceCondition(source);
+        if (sourceCondition) filter.sourceCompany = sourceCondition;
 
         if (fromAggregator === "aggregator") {
             filter.courierAggregator = { $ne: null }
@@ -1033,6 +1119,7 @@ export const getCompletedOrders = async (req, res) => {
             result
         })
     } catch (error) {
+        if (error instanceof ClientSourceError) return res.status(400).json({ message: error.message });
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",

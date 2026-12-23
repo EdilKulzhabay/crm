@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, useEffect } from "react";
 import api from "../api";
+import { foreignSourceTag } from "../utils/clientSource";
 import Div from "../Components/Div";
 import Li from "../Components/Li";
 import MyButton from "../Components/MyButton";
@@ -397,7 +398,7 @@ export default function OrdersWholeList() {
                                             <div className={clsx("", {
                                                 "text-yellow-300": new Date(item?.date?.d) > new Date()
                                             })}>{item?.date?.d} {item?.date?.time !== "" && item?.date?.time}</div>
-                                            <div>{item?.client?.fullName}</div>
+                                            <div>{item?.client?.fullName} <span className="text-yellow-400">{foreignSourceTag(item?.sourceCompany)}</span></div>
                                             <a target="_blank" rel="noreferrer" href={item?.address?.link} className={clsx("", {
                                                 "text-blue-500 hover:text-green-500": item?.address?.point?.lat && item?.address?.point?.lon,
                                                 "text-red": !item?.address?.point?.lat || !item?.address?.point?.lon
@@ -451,7 +452,7 @@ export default function OrdersWholeList() {
                                             <div className={clsx("", {
                                                 "text-yellow-300": new Date(item?.date?.d) > new Date()
                                             })}>{item?.date?.d} {item?.date?.time !== "" && item?.date?.time}</div>
-                                            <div>{item?.client?.fullName}</div>
+                                            <div>{item?.client?.fullName} <span className="text-yellow-400">{foreignSourceTag(item?.sourceCompany)}</span></div>
                                             <a target="_blank" rel="noreferrer" href={item?.address?.link} className={clsx("", {
                                                 "text-blue-500 hover:text-green-500": item?.address?.point?.lat && item?.address?.point?.lon,
                                                 "text-red": !item?.address?.point?.lat || !item?.address?.point?.lon

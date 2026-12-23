@@ -13,9 +13,7 @@ import * as XLSX from "xlsx";
 import ConfirmDeleteModal from "../Components/ConfirmDeleteModal";
 import useScrollPosition from "../customHooks/useScrollPosition";
 import useFetchUserData from "../customHooks/useFetchUserData";
-import { clientSourceLabel, isOwnClient } from "../utils/clientSource";
-
-const ALL_SOURCES = "all";
+import { ALL_SOURCES, clientSourceLabel, isOwnClient } from "../utils/clientSource";
 
 export default function ClientList() {
     const scrollPosition = useScrollPosition();

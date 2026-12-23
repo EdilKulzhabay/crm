@@ -13,6 +13,8 @@ import OrderInfo from "../Components/OrderInfo"
 import useFetchUserData from "../customHooks/useFetchUserData"
 import clsx from "clsx"
 import Info from "../Components/Info"
+import SourceFilter from "../Components/SourceFilter"
+import { ALL_SOURCES } from "../utils/clientSource"
 
 export default function CompletedOrders() {
     const userData = useFetchUserData();
@@ -42,6 +44,7 @@ export default function CompletedOrders() {
         endDate: "",
     });
     const [fromAggregator, setFromAggregator] = useState("all")
+    const [source, setSource] = useState(ALL_SOURCES)
 
     const [open, setOpen] = useState(false);
     const [message, setMessage] = useState("");
@@ -78,7 +81,7 @@ export default function CompletedOrders() {
             setHasMore(true);
             setLoading(false)
             setSearchStatus(false)
-            loadMoreCompletedOrders(1, dates, "", false, searchF, opForm, sa, courierAggregator, fromAggregator)
+            loadMoreCompletedOrders(1, dates, "", false, searchF, opForm, sa, courierAggregator, fromAggregator, source)
         }
     };
 
@@ -89,7 +92,7 @@ export default function CompletedOrders() {
             setPage(1);
             setHasMore(true);
             setLoading(false)
-            loadMoreCompletedOrders(1, dates, search, searchStatus, "", opForm, sa, courierAggregator, fromAggregator)
+            loadMoreCompletedOrders(1, dates, search, searchStatus, "", opForm, sa, courierAggregator, fromAggregator, source)
         }
     };
 
@@ -100,7 +103,7 @@ export default function CompletedOrders() {
             setPage(1);
             setHasMore(true);
             setLoading(false)
-            loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, "", fromAggregator)
+            loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, "", fromAggregator, source)
         }
     };
 
@@ -116,7 +119,7 @@ export default function CompletedOrders() {
         setPage(1)
         setLoading(false)
         setHasMore(true)
-        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator)
+        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source)
     }
 
     const handleFromAggregator = (value) => {
@@ -125,10 +128,19 @@ export default function CompletedOrders() {
         setPage(1)
         setHasMore(true)
         setLoading(false)
-        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, value)
+        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, value, source)
     }
 
-    const loadMoreCompletedOrders = useCallback(async (page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator) => {
+    const handleSource = (code) => {
+        setSource(code)
+        setCompletedOrders([])
+        setPage(1)
+        setHasMore(true)
+        setLoading(false)
+        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, code)
+    }
+
+    const loadMoreCompletedOrders = useCallback(async (page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source) => {
         if (loading || !hasMore) return;
 
         setLoading(true);
@@ -136,7 +148,7 @@ export default function CompletedOrders() {
         api.post(
             "/getCompletedOrders",
             {
-                page, ...dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator
+                page, ...dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source
             },
             {
                 headers: { "Content-Type": "application/json" },
@@ -169,7 +181,7 @@ export default function CompletedOrders() {
 
     useEffect(() => {
         if (hasMore) {
-            loadMoreCompletedOrders(page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator);
+            loadMoreCompletedOrders(page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source);
         }
     }, [hasMore]);
 
@@ -181,7 +193,7 @@ export default function CompletedOrders() {
             if (observer.current) observer.current.disconnect();
             observer.current = new IntersectionObserver((entries) => {
                 if (entries[0].isIntersecting && hasMore) {
-                    loadMoreCompletedOrders(page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator);
+                    loadMoreCompletedOrders(page, dates, search, searchStatus, searchF, opForm, sa, courierAggregator, fromAggregator, source);
                 }
             });
             if (node) observer.current.observe(node);
@@ -193,7 +205,7 @@ export default function CompletedOrders() {
         api.post(
             "/getOrdersForExcel",
             {
-                ...dates, search, searchStatus, searchF
+                ...dates, search, searchStatus, searchF, source
             },
             {
                 headers: { "Content-Type": "application/json" },
@@ -290,7 +302,7 @@ export default function CompletedOrders() {
                     setHasMore(true);
                     setSearchStatus(true)
                     setLoading(false)
-                    loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator)
+                    loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator, source)
                 }}>Найти</MyButton>
             </div>
         </Div>
@@ -312,7 +324,7 @@ export default function CompletedOrders() {
                         setPage(1);
                         setHasMore(true);
                         setLoading(false)
-                        loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator)
+                        loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator, source)
                     }}>Найти</MyButton>
                     <MyButton click={() => {
                         const saStatus = !sa
@@ -320,7 +332,7 @@ export default function CompletedOrders() {
                         setPage(1);
                         setHasMore(true);
                         setLoading(false)
-                        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, saStatus, courierAggregator, fromAggregator)
+                        loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, opForm, saStatus, courierAggregator, fromAggregator, source)
                         setSa(saStatus)
                     }}><span className={clsx("", {"text-yellow-300": sa})}>admin</span></MyButton>
                 </div>
@@ -345,7 +357,7 @@ export default function CompletedOrders() {
                         setPage(1);
                         setHasMore(true);
                         setLoading(false)
-                        loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator)
+                        loadMoreCompletedOrders(1, dates, search, true, searchF, opForm, sa, courierAggregator, fromAggregator, source)
                     }}>Найти</MyButton>
                 </div>
             </Div>
@@ -395,6 +407,7 @@ export default function CompletedOrders() {
                     </MyButton>
                 </div>
             </Li>
+            <SourceFilter source={source} onSelect={handleSource} />
         </>
         <Div />
         <Div>
@@ -420,7 +433,7 @@ export default function CompletedOrders() {
                                 setPage(1);
                                 setHasMore(true);
                                 setLoading(false)
-                                loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, newOpForm, sa, courierAggregator, fromAggregator)
+                                loadMoreCompletedOrders(1, dates, search, searchStatus, searchF, newOpForm, sa, courierAggregator, fromAggregator, source)
                             }}
                             className={clsx("lg:hover:text-blue-500 w-[150px] text-left", {
                                 "text-green-400": opForm !== item,

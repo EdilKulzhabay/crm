@@ -49,6 +49,7 @@ import { parseDeviceId } from "../calls/callPolicy.js";
 import { issueClientSession, refreshClientSession, revokeClientSession, RefreshRejectedError } from "../utils/clientSessions.js";
 import { recordClientAuthEvent } from "../utils/clientAuthEvents.js";
 import { clientAllowsNegativeWallet } from "../utils/clientWallet.js";
+import { orderSourceOf } from "../utils/clientSource.js";
 
 /** Строка для счёта; старые документы могли хранить вложенный объект */
 function normalizeInvoiceLegalData(raw) {
@@ -1711,6 +1712,7 @@ async function createClientOrderCoreUnlocked({
         clientDeviceId: parseDeviceId(deviceId),
         emptyBottles: { b12: exchangedB12, b19: exchangedB19 },
         isUrgent: previousOrdersCount === 0,
+        sourceCompany: orderSourceOf(client),
     });
 
     await order.save();

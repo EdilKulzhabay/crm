@@ -18,6 +18,8 @@ import Info from "../Components/Info";
 import useFetchUserData from "../customHooks/useFetchUserData";
 import StarIcon from "../icons/StarIcon";
 import MyInput from "../Components/MyInput";
+import OrderAddressEdit from "../Components/OrderAddressEdit";
+import { clientSourceLabel } from "../utils/clientSource";
 
 const adjustDateByDays = (dateStr, days) => {
     const currentDate = new Date(dateStr);
@@ -270,6 +272,12 @@ export default function OrderPage() {
                     </Li>
                     <Li>
                         <div className="flex items-center gap-x-3 flex-wrap">
+                            <div>Источник:</div>
+                            <div className="text-yellow-400">{clientSourceLabel(order?.sourceCompany)}</div>
+                        </div>
+                    </Li>
+                    <Li>
+                        <div className="flex items-center gap-x-3 flex-wrap">
                             <div>Телефон:</div>
                             <div>{order?.client?.phone || ""}</div>
                         </div>
@@ -289,6 +297,22 @@ export default function OrderPage() {
                             </div>
                         </div>
                     </Li>
+                    {order && (
+                        <OrderAddressEdit
+                            order={order}
+                            onChanged={(text) => {
+                                setStatus("success");
+                                setMessage(text);
+                                setOpen(true);
+                                getOrderData();
+                            }}
+                            onError={(text) => {
+                                setStatus("error");
+                                setMessage(text);
+                                setOpen(true);
+                            }}
+                        />
+                    )}
                 </>
                 <Div />
                 {userData?.role === "superAdmin" && <>

@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState, useEffect } from "react";
 import api from "../api";
+import { ALL_SOURCES, foreignSourceTag } from "../utils/clientSource";
+import SourceFilter from "../Components/SourceFilter";
 import Div from "../Components/Div";
 import Li from "../Components/Li";
 import MyButton from "../Components/MyButton";
@@ -31,6 +33,7 @@ export default function OrderList() {
     const [search, setSearch] = useState("");
     const [searchF, setSearchF] = useState("");
     const [sa, setSa] = useState(false)
+    const [source, setSource] = useState(ALL_SOURCES)
     const [searchStatus, setSearchStatus] = useState(false);
     const [dates, setDates] = useState({
         startDate: getCurrentDate(),
@@ -93,7 +96,7 @@ export default function OrderList() {
         setPage(1);
         setHasMore(true);
         setLoading(false)
-        loadMoreOrders(1, dates, search, searchStatus, searchF, sa)
+        loadMoreOrders(1, dates, search, searchStatus, searchF, sa, source)
         getAdditionalOrders()
     }
 
@@ -105,7 +108,7 @@ export default function OrderList() {
             setHasMore(true);
             setSearchStatus(false)
             setLoading(false)
-            loadMoreOrders(1, dates, "", false, searchF, sa)
+            loadMoreOrders(1, dates, "", false, searchF, sa, source)
         }
     };
 
@@ -116,8 +119,17 @@ export default function OrderList() {
             setPage(1);
             setHasMore(true);
             setLoading(false)
-            loadMoreOrders(1, dates, search, searchStatus, "", sa)
+            loadMoreOrders(1, dates, search, searchStatus, "", sa, source)
         }
+    };
+
+    const handleSource = (code) => {
+        setSource(code);
+        setOrders([]);
+        setPage(1);
+        setHasMore(true);
+        setLoading(false)
+        loadMoreOrders(1, dates, search, searchStatus, searchF, sa, code)
     };
 
     const getAdditionalOrders = () => {
@@ -180,7 +192,7 @@ export default function OrderList() {
         }
     }, [franchisee])
 
-    const loadMoreOrders = useCallback(async (page, dates, search, searchStatus, searchF, sa) => {
+    const loadMoreOrders = useCallback(async (page, dates, search, searchStatus, searchF, sa, source) => {
         if (loading || !hasMore) return;
         setLoading(true);
 
@@ -192,7 +204,8 @@ export default function OrderList() {
                 searchStatus,
                 search,
                 searchF, 
-                sa
+                sa,
+                source
             },
             {
                 headers: { "Content-Type": "application/json" },
@@ -220,7 +233,7 @@ export default function OrderList() {
     useEffect(() => {
         console.log("useEffect triggered with hasMore:", hasMore);
         if (hasMore) {
-            loadMoreOrders(page, dates, search, searchStatus, searchF, sa);
+            loadMoreOrders(page, dates, search, searchStatus, searchF, sa, source);
         }
     }, [hasMore]);
 
@@ -232,7 +245,7 @@ export default function OrderList() {
             if (observer.current) observer.current.disconnect();
             observer.current = new IntersectionObserver((entries) => {
                 if (entries[0].isIntersecting && hasMore) {
-                    loadMoreOrders(page, dates, search, searchStatus, searchF, sa);
+                    loadMoreOrders(page, dates, search, searchStatus, searchF, sa, source);
                 }
             });
             if (node) observer.current.observe(node);
@@ -278,7 +291,7 @@ export default function OrderList() {
                             setHasMore(true);
                             setSearchStatus(true)
                             setLoading(false)
-                            loadMoreOrders(1, dates, search, true, searchF, sa)
+                            loadMoreOrders(1, dates, search, true, searchF, sa, source)
                         }}>Найти</MyButton>
                     </div>
                 </Div>
@@ -299,7 +312,7 @@ export default function OrderList() {
                                 setPage(1);
                                 setHasMore(true);
                                 setLoading(false)
-                                loadMoreOrders(1, dates, search, searchStatus, searchF, sa)
+                                loadMoreOrders(1, dates, search, searchStatus, searchF, sa, source)
                             }}>Найти</MyButton>
                             <MyButton click={() => {
                                 const free = searchF === "empty" ? "" : "empty"
@@ -307,7 +320,7 @@ export default function OrderList() {
                                 setPage(1);
                                 setHasMore(true);
                                 setLoading(false)
-                                loadMoreOrders(1, dates, search, searchStatus, free, sa)
+                                loadMoreOrders(1, dates, search, searchStatus, free, sa, source)
                                 setSearchF(free)
                             }}>Свободные</MyButton>
                             <MyButton click={() => {
@@ -316,7 +329,7 @@ export default function OrderList() {
                                 setPage(1);
                                 setHasMore(true);
                                 setLoading(false)
-                                loadMoreOrders(1, dates, search, searchStatus, searchF, saStatus)
+                                loadMoreOrders(1, dates, search, searchStatus, searchF, saStatus, source)
                                 setSa(saStatus)
                             }}><span className={clsx("", {"text-yellow-300": sa})}>admin</span></MyButton>
                         </div>
@@ -358,6 +371,7 @@ export default function OrderList() {
                             </MyButton>
                         </div>
                     </Li>
+                    <SourceFilter source={source} onSelect={handleSource} />
                 </>
 
                 
@@ -384,7 +398,7 @@ export default function OrderList() {
                                             <div className={clsx("", {
                                                 "text-yellow-300": new Date(item?.date?.d) > new Date()
                                             })}>{item?.date?.d} {item?.date?.time !== "" && item?.date?.time}</div>
-                                            <div>{item?.client?.fullName}</div>
+                                            <div>{item?.client?.fullName} <span className="text-yellow-400">{foreignSourceTag(item?.sourceCompany)}</span></div>
                                             <a target="_blank" rel="noreferrer" href={item?.address?.link} className={clsx("", {
                                                 "text-blue-500 hover:text-green-500": item?.address?.point?.lat && item?.address?.point?.lon,
                                                 "text-red": !item?.address?.point?.lat || !item?.address?.point?.lon
@@ -428,7 +442,7 @@ export default function OrderList() {
                                             <div className={clsx("", {
                                                 "text-yellow-300": new Date(item?.date?.d) > new Date()
                                             })}>{item?.date?.d} {item?.date?.time !== "" && item?.date?.time}</div>
-                                            <div>{item?.client?.fullName}</div>
+                                            <div>{item?.client?.fullName} <span className="text-yellow-400">{foreignSourceTag(item?.sourceCompany)}</span></div>
                                             <a target="_blank" rel="noreferrer" href={item?.address?.link} className={clsx("", {
                                                 "text-blue-500 hover:text-green-500": item?.address?.point?.lat && item?.address?.point?.lon,
                                                 "text-red": !item?.address?.point?.lat || !item?.address?.point?.lon
@@ -473,7 +487,7 @@ export default function OrderList() {
                                             <div className={clsx("", {
                                                 "text-yellow-300": new Date(item?.date?.d) > new Date()
                                             })}>{item?.date?.d} {item?.date?.time !== "" && item?.date?.time}</div>
-                                            <div>{item?.client?.fullName}</div>
+                                            <div>{item?.client?.fullName} <span className="text-yellow-400">{foreignSourceTag(item?.sourceCompany)}</span></div>
                                             <a target="_blank" rel="noreferrer" href={item?.address?.link} className={clsx("", {
                                                 "text-blue-500 hover:text-green-500": item?.address?.point?.lat && item?.address?.point?.lon,
                                                 "text-red": !item?.address?.point?.lat || !item?.address?.point?.lon
