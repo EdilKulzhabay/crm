@@ -74,10 +74,10 @@ export default function SuperAdminAggregatorAction2() {
                     </select>
                     {plan && <span>Составлен в {formatTime(plan.createdAt)}{plan.agentModel && `, ${plan.agentModel}`}</span>}
                 </div>
-                {!plan && <p>Сегодня плана ещё нет. Напишите Codex на Mac mini: «Распредели заказы». На карте серым — ожидающие заказы и курьеры на линии.</p>}
+                {!plan && <p>Сегодня плана ещё нет. Напишите Codex на Mac mini: «Распредели заказы». На карте серым — недоставленные заказы и курьеры на линии.</p>}
                 {plan?.summary && <p>{plan.summary}</p>}
                 {plan && <p>
-                    Совпало с диспетчером: {view.comparison.matched} из {view.comparison.decided} назначенных. Вне плана: {view.outsidePlan.length}
+                    Совпало с диспетчером: {view.comparison.matched} из {view.comparison.decided} назначенных. Предлагает передать другому курьеру: {view.comparison.transfers}. Вне плана: {view.outsidePlan.length}
                 </p>}
                 {plan?.warnings.length > 0 && <div className="text-orange-400">
                     Ошибки в плане ИИ:

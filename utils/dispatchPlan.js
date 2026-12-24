@@ -1,4 +1,5 @@
-import { toBottles, toPoint } from "./dispatchSnapshot.js";
+import { FINISHED_ORDER_STATUSES } from "./orderCourierAssignment.js";
+import { getCurrentStop, toBottles, toPoint } from "./dispatchSnapshot.js";
 
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
 const TEXT_MAX_LENGTH = 500;
@@ -111,21 +112,24 @@ const assertKnown = (ids, known, label) => {
     if (missing) throw new DispatchPlanError(`${label} ${missing} не найден`);
 };
 
-/** Остаток воды после заказов из очереди курьера, которых нет в маршруте: их он всё равно развезёт */
-const initialStock = (courier, routeOrderIds) =>
+/** Остаток воды после заказов из очереди курьера, о которых в плане ни слова: их он всё равно развезёт */
+const initialStock = (courier, plannedOrderIds) =>
     (courier.orders ?? [])
-        .filter((stop) => stop.stopType !== "aquaMarket" && !routeOrderIds.has(String(stop.orderId)))
+        .filter((stop) => stop.stopType !== "aquaMarket" && !plannedOrderIds.has(String(stop.orderId)))
         .map((stop) => toBottles(stop.products))
         .reduce(
             (stock, used) => ({ b12: stock.b12 - used.b12, b19: stock.b19 - used.b19 }),
             { b12: courier.capacity12 || 0, b19: courier.capacity19 || 0 }
         );
 
-const findWaterShortage = (route, courier, ordersById) => {
-    let stock = initialStock(courier, new Set(routeStopIds(route, "orderId")));
+/** Заказ, доставленный, пока ИИ думал, воды уже не требует */
+const orderBottles = (order) => toBottles(FINISHED_ORDER_STATUSES.includes(order.status) ? null : order.products);
+
+const findWaterShortage = (route, courier, ordersById, plannedOrderIds) => {
+    let stock = initialStock(courier, plannedOrderIds);
     for (const [index, stop] of route.stops.entries()) {
         const isOrder = stop.type === "order";
-        const change = isOrder ? toBottles(ordersById.get(stop.orderId).products) : stop.take;
+        const change = isOrder ? orderBottles(ordersById.get(stop.orderId)) : stop.take;
         const sign = isOrder ? -1 : 1;
         stock = { b12: stock.b12 + sign * change.b12, b19: stock.b19 + sign * change.b19 };
         if (isOrder && (stock.b12 < 0 || stock.b19 < 0)) {
@@ -139,6 +143,20 @@ const findWaterShortage = (route, courier, ordersById) => {
     return null;
 };
 
+/** Нельзя отдать другому заказ, к которому курьер уже едет, или поставить что-то перед ним */
+const findCurrentStopProblems = (route, courier, ordersById) => {
+    const currentOrderId = String(getCurrentStop(courier)?.orderId ?? "");
+    return route.stops.flatMap((stop, index) => {
+        if (stop.type !== "order") return [];
+        if (stop.orderId === currentOrderId) {
+            return index > 0 ? [`остановка ${index + 1} должна быть первой, курьер туда уже едет`] : [];
+        }
+        return ordersById.get(stop.orderId).status === "onTheWay"
+            ? [`остановку ${index + 1} нельзя передать, туда уже едет другой курьер`]
+            : [];
+    });
+};
+
 /**
  * Сверяет план с базой. Несуществующие id — ошибка (план не сохраняем), а промахи в расчётах —
  * предупреждения: начальник должен видеть, где ИИ ошибается.
@@ -150,18 +168,24 @@ export function reviewDispatchPlan(plan, { orders, couriers, aquaMarkets }) {
     assertKnown(planCourierIds(plan), couriersById, "Курьер");
     assertKnown(planAquaMarketIds(plan), indexById(aquaMarkets), "Аквамаркет");
 
+    const plannedOrderIds = new Set(planOrderIds(plan));
     const warnings = plan.routes.flatMap((route) => {
         const courier = couriersById.get(route.courierId);
         const problems = [
             !courier.onTheLine && "не на линии",
-            findWaterShortage(route, courier, ordersById),
+            ...findCurrentStopProblems(route, courier, ordersById),
+            findWaterShortage(route, courier, ordersById, plannedOrderIds),
         ].filter(Boolean);
         return problems.map((problem) => `${courier.fullName || "Курьер"}: ${problem}`);
     });
 
     const routes = plan.routes.map((route) => {
         const startPoint = toPoint(couriersById.get(route.courierId).point);
-        return startPoint ? { ...route, startPoint } : route;
+        const stops = route.stops.map((stop) => {
+            const previousCourierId = stop.type === "order" && ordersById.get(stop.orderId).courierAggregator;
+            return previousCourierId ? { ...stop, previousCourierId: String(previousCourierId) } : stop;
+        });
+        return { ...route, stops, ...(startPoint && { startPoint }) };
     });
     return { ...plan, routes, warnings };
 }

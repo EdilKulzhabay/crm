@@ -143,7 +143,7 @@ PORT=               # Порт сервера
 ## Важно
 
 - Заблокированные франчайзи (`User.role: "admin"`, `status` ≠ `"active"`) скрыты во всех списках CRM — `utils/franchiseeFilter.js` (`/getAllFranchisee`, `/searchFrinchisee`, `/getAllFranchiseeforChangeClientFranchisee`, аналитика по франчайзи, сводка цеха, отчёт по бутылям). Только «Управление франчайзи» может показать их (`includeBlocked`), чтобы разблокировать.
-- ИИ-диспетчер (пробный режим, только просмотр): по команде «распредели заказы» Codex на Mac mini (инструкция — `dispatch-agent/AGENTS.md`) берёт `GET /dispatchAgent/snapshot` и присылает `POST /dispatchAgent/plan` с заголовком `x-api-key` (`DISPATCH_AGENT_API_KEY` в `.env`). План хранится 30 дней (`DispatchPlan`), проверка — `utils/dispatchPlan.js`. Имена, телефоны и адреса агенту не отдаём (`utils/dispatchSnapshot.js`). Страница `/aggregatorAction2` — только суперадмин; ссылок на неё в CRM намеренно нет, не добавлять.
+- ИИ-диспетчер (пробный режим, только просмотр): по команде «распредели заказы» Codex на Mac mini (инструкция — `dispatch-agent/AGENTS.md`) берёт `GET /dispatchAgent/snapshot` и присылает `POST /dispatchAgent/plan` с заголовком `x-api-key` (`DISPATCH_AGENT_API_KEY` в `.env`). План хранится 30 дней (`DispatchPlan`), проверка — `utils/dispatchPlan.js`. ИИ видит все недоставленные заказы и может предлагать передачу между курьерами, кроме текущей остановки (`CourierAggregator.order`). Имена, телефоны и адреса агенту не отдаём (`utils/dispatchSnapshot.js`). Страница `/aggregatorAction2` — только суперадмин; ссылок на неё в CRM намеренно нет, не добавлять.
 - `PaymentSession.js` — управление сессиями оплаты
 - `updateOrderCoordinates.js` — обновление координат заказов
 - `cleanup_duplicates.js` — очистка дубликатов

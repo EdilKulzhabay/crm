@@ -16,7 +16,11 @@ export const toPoint = (point) =>
 export const maskPhones = (text) =>
     String(text ?? "").replace(PHONE_PATTERN, "[телефон]").slice(0, COMMENT_MAX_LENGTH);
 
-const toQueueStop = (stop) => {
+/** Куда курьер уже едет: эту остановку нельзя передать другому. null — курьер свободен */
+export const getCurrentStop = (courier) =>
+    courier.order?.orderId || courier.order?.stopType === "aquaMarket" ? courier.order : null;
+
+const toStop = (stop) => {
     if (stop.stopType === "aquaMarket") {
         return { type: "aquaMarket", aquaMarketId: stop.aquaMarketId ? String(stop.aquaMarketId) : null };
     }
@@ -35,6 +39,8 @@ export function buildDispatchSnapshot({ orders, couriers, aquaMarkets, date, now
         date,
         orders: orders.map((order) => ({
             orderId: String(order._id),
+            /** У какого курьера заказ сейчас в очереди; null — не назначен. Передать можно любой */
+            currentCourierId: order.courierAggregator ? String(order.courierAggregator) : null,
             point: toPoint(order.address?.point),
             bottles: toBottles(order.products),
             deliveryWindow: order.date?.time || null,
@@ -46,9 +52,9 @@ export function buildDispatchSnapshot({ orders, couriers, aquaMarkets, date, now
             courierId: String(courier._id),
             point: toPoint(courier.point),
             pointAgeMinutes: minutesSince(courier.point?.timestamp, now),
-            /** Полные бутыли на руках, включая те, что нужны для заказов из queue */
+            /** Полные бутыли на руках, включая воду для currentStop */
             fullBottles: { b12: courier.capacity12 || 0, b19: courier.capacity19 || 0 },
-            queue: (courier.orders ?? []).map(toQueueStop),
+            currentStop: getCurrentStop(courier) ? toStop(getCurrentStop(courier)) : null,
         })),
         aquaMarkets: aquaMarkets.map((market) => ({
             aquaMarketId: String(market._id),

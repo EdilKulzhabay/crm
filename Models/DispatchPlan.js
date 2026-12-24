@@ -28,6 +28,8 @@ const DispatchPlanSchema = new mongoose.Schema(
                 _id: false,
                 type: { type: String, enum: ["order", "aquaMarket"], required: true },
                 orderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order" },
+                /** У кого заказ был, когда план пришёл; нет — не был назначен */
+                previousCourierId: { type: mongoose.Schema.Types.ObjectId, ref: "CourierAggregator" },
                 aquaMarketId: { type: mongoose.Schema.Types.ObjectId, ref: "AquaMarket" },
                 /** Сколько полных взять в аквамаркете */
                 take: BottlesSchema,

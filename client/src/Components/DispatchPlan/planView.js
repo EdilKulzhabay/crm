@@ -12,12 +12,18 @@ export const formatBottles = (bottles) =>
 
 const indexById = (items) => new Map(items.map((item) => [item._id, item]));
 
-/** Что на самом деле сделал диспетчер с заказом, который ИИ отдал курьеру courierId */
-export const getDispatcherChoice = (order, courierId) => {
+/**
+ * Что сделал диспетчер с заказом, который ИИ отдал курьеру courierId.
+ * previousCourierId — у кого заказ был до плана: если он там и остался, ИИ предлагает передать.
+ */
+export const getDispatcherChoice = (order, courierId, previousCourierId) => {
     if (order?.status === "cancelled") return { label: "Заказ отменён", isMatch: null };
     const actual = order?.courierAggregator;
     if (!actual) return { label: "Диспетчер ещё не назначил", isMatch: null };
     const isMatch = actual._id === courierId;
+    if (!isMatch && actual._id === previousCourierId) {
+        return { label: `ИИ предлагает передать, сейчас у курьера: ${actual.fullName}`, isMatch, isTransfer: true };
+    }
     return { label: isMatch ? "Диспетчер назначил так же" : `Диспетчер назначил: ${actual.fullName}`, isMatch };
 };
 
@@ -38,7 +44,7 @@ export const buildPlanView = ({ plan, orders, couriers, aquaMarkets }) => {
                 order,
                 market,
                 point: order?.address?.point ?? market?.point,
-                choice: order ? getDispatcherChoice(order, route.courierId) : null,
+                choice: order ? getDispatcherChoice(order, route.courierId, stop.previousCourierId) : null,
             };
         });
         return {
@@ -61,6 +67,6 @@ export const buildPlanView = ({ plan, orders, couriers, aquaMarkets }) => {
         routes,
         outsidePlan,
         idleCouriers: couriers.filter((courier) => !routes.some((route) => route.courierId === courier._id)),
-        comparison: { decided: choices.length, matched: choices.filter((choice) => choice.isMatch).length },
+        comparison: { decided: choices.length, matched: choices.filter((choice) => choice.isMatch).length, transfers: choices.filter((choice) => choice.isTransfer).length },
     };
 };

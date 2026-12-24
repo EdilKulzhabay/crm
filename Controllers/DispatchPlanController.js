@@ -14,7 +14,7 @@ import {
     reviewDispatchPlan,
 } from "../utils/dispatchPlan.js";
 import { buildDispatchSnapshot } from "../utils/dispatchSnapshot.js";
-import { UNASSIGNED_ORDER_FILTER } from "../utils/orderCourierAssignment.js";
+import { FINISHED_ORDER_STATUSES } from "../utils/orderCourierAssignment.js";
 
 const PLAN_HISTORY_LIMIT = 100;
 const VIEW_ORDER_FIELDS = "address.actual address.point products date status isUrgent comment client courierAggregator createdAt";
@@ -25,16 +25,23 @@ const sendServerError = (res, scope, error) => {
     return res.status(500).json({ success: false, message: "Ошибка на стороне сервера" });
 };
 
-const todayFilter = (date) => ({ "date.d": date, franchisee: { $nin: FRANCHISEES_OUTSIDE_DISPATCH } });
-const waitingFilter = (date) => ({ ...todayFilter(date), status: "awaitingOrder", ...UNASSIGNED_ORDER_FILTER });
+/** Недоставленные заказы на сегодня. `courier` — старый курьер, такие заказы идут мимо агрегатора */
+const activeFilter = (date) => ({
+    "date.d": date,
+    franchisee: { $nin: FRANCHISEES_OUTSIDE_DISPATCH },
+    status: { $nin: FINISHED_ORDER_STATUSES },
+    courier: null,
+});
+/** Их можно отдать любому курьеру: к ним ещё никто не едет, даже если они уже в чьей-то очереди */
+const movableFilter = (date) => ({ ...activeFilter(date), status: "awaitingOrder" });
 
 /** GET /dispatchAgent/snapshot — что нужно распределить прямо сейчас */
 export const getDispatchSnapshot = async (req, res) => {
     try {
         const date = getDateAlmaty();
         const [orders, couriers, aquaMarkets] = await Promise.all([
-            Order.find(waitingFilter(date)).select("address.point products date isUrgent createdAt comment").sort({ createdAt: 1 }).lean(),
-            CourierAggregator.find({ onTheLine: true }).select("point capacity12 capacity19 orders").lean(),
+            Order.find(movableFilter(date)).select("address.point products date isUrgent createdAt comment courierAggregator").sort({ createdAt: 1 }).lean(),
+            CourierAggregator.find({ onTheLine: true }).select("point capacity12 capacity19 order").lean(),
             AquaMarket.find({ onTheLine: true }).select("point full").lean(),
         ]);
         return res.json({ success: true, ...buildDispatchSnapshot({ orders, couriers, aquaMarkets, date }) });
@@ -49,8 +56,8 @@ export const saveDispatchPlan = async (req, res) => {
         const plan = parseDispatchPlan(req.body);
         const date = getDateAlmaty();
         const [orders, couriers, aquaMarkets] = await Promise.all([
-            Order.find({ ...todayFilter(date), _id: { $in: planOrderIds(plan) } }).select("products").lean(),
-            CourierAggregator.find({ _id: { $in: planCourierIds(plan) } }).select("fullName onTheLine point capacity12 capacity19 orders").lean(),
+            Order.find({ _id: { $in: planOrderIds(plan) } }).select("products status courierAggregator").lean(),
+            CourierAggregator.find({ _id: { $in: planCourierIds(plan) } }).select("fullName onTheLine point capacity12 capacity19 order orders").lean(),
             AquaMarket.find({ _id: { $in: planAquaMarketIds(plan) } }).select("_id").lean(),
         ]);
         const reviewed = reviewDispatchPlan(plan, { orders, couriers, aquaMarkets });
@@ -85,7 +92,7 @@ export const getDispatchPlan = async (req, res) => {
         }
 
         const [orders, couriers, aquaMarkets] = await Promise.all([
-            Order.find({ $or: [waitingFilter(date), { _id: { $in: plan ? planOrderIds(plan) : [] } }] })
+            Order.find({ $or: [activeFilter(date), { _id: { $in: plan ? planOrderIds(plan) : [] } }] })
                 .select(VIEW_ORDER_FIELDS)
                 .populate("client", "fullName")
                 .populate("courierAggregator", "fullName")
