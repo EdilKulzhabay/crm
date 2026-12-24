@@ -13,6 +13,8 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { getDateAlmaty } from "../utils/dateUtils.js";
+import { haversineDistanceMeters } from "../utils/geoDistance.js";
+import { checkCourierAtOrder, isCourierLocationRequired } from "../utils/courierAtOrder.js";
 import { getLatestCourierAppVersionValue } from "../utils/mobileAppVersion.js";
 import { sendEmailAboutAggregator } from "./SendEmailOrder.js";
 import Client from "../Models/Client.js";
@@ -37,6 +39,8 @@ const transporter = nodemailer.createTransport({
         pass: process.env.MailSMTP,
     },
 });
+
+const APP_VERSION_PATTERN = /^\d{1,4}(\.\d{1,4}){1,3}$/;
 
 const calculateAvailablePayout = (orders, courier) => {
     let bottleEarnings = 0;
@@ -192,34 +196,6 @@ async function findCourierAggregatorByPhone(rawPhone) {
     }).limit(200);
     return candidates.find((c) => phonesMatch(c.phone, phoneNorm)) || null;
 }
-
-/** Расстояние между двумя точками на сфере, метры (WGS84) */
-const haversineDistanceMeters = (lat1, lon1, lat2, lon2) => {
-    if (
-        lat1 == null ||
-        lon1 == null ||
-        lat2 == null ||
-        lon2 == null ||
-        Number.isNaN(lat1) ||
-        Number.isNaN(lon1) ||
-        Number.isNaN(lat2) ||
-        Number.isNaN(lon2)
-    ) {
-        return Infinity;
-    }
-    const R = 6371000;
-    const toRad = (d) => (d * Math.PI) / 180;
-    const dLat = toRad(lat2 - lat1);
-    const dLon = toRad(lon2 - lon1);
-    const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(lat1)) *
-            Math.cos(toRad(lat2)) *
-            Math.sin(dLon / 2) *
-            Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-};
 
 export const courierAggregatorTestLog = async (req, res) => {
     try {
@@ -668,6 +644,11 @@ export const updateCourierAggregatorData = async (req, res) => {
                 incomeAfter: newIncome,
                 comment: "Изменение администратором",
             });
+        } else if (changeField === "appVersion") {
+            if (typeof changeData !== "string" || !APP_VERSION_PATTERN.test(changeData)) {
+                return res.status(400).json({ success: false, message: "Некорректная версия приложения" });
+            }
+            await CourierAggregator.updateOne({ _id: id }, { $set: { appVersion: changeData } });
         } else if (changeField === "raiting") {
             const newRaiting = Number(changeData);
             if (!Number.isFinite(newRaiting) || newRaiting < MIN_COURIER_RAITING || newRaiting > MAX_COURIER_RAITING) {
@@ -773,11 +754,27 @@ export const updateCourierAggregatorDataFull = async (req, res) => {
 
 export const completeOrderCourierAggregator = async (req, res) => {
     try {
-        const {orderId, courierId, b12, b19, emptyb12, emptyb19, opForm} = req.body
+        const {orderId, courierId, b12, b19, emptyb12, emptyb19, opForm, location} = req.body
 
         const products = {
             b12: b12 || 0,
             b19: b19 || 0
+        }
+
+        // До «захвата» заказа: курьер должен быть у адреса. Уже доставленный заказ не проверяем —
+        // это повтор запроса при плохом интернете, курьер мог успеть уехать.
+        const target = await Order.findById(orderId).select("status address.point").lean();
+        if (target && target.status !== "delivered") {
+            const refusal = checkCourierAtOrder({
+                orderPoint: target.address?.point,
+                location,
+                isLocationRequired: isCourierLocationRequired(),
+            });
+            if (refusal) {
+                console.warn(`[completeOrderCourierAggregator] orderId=${orderId} courierId=${courierId}: отказ ${refusal.code}, до адреса ${refusal.distance ?? "?"} м`);
+                // Статус 200: при 4xx старые версии приложения вместо message покажут «проверьте интернет»
+                return res.json({ success: false, ...refusal });
+            }
         }
 
         // Атомарно "забираем" заказ на завершение: если статус уже "delivered" (например,

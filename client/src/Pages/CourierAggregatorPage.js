@@ -15,6 +15,7 @@ import MyInput from "../Components/MyInput";
 import ChooseFranchiseeModal from "../Components/ChooseFranchiseeModal";
 import useScrollPosition from "../customHooks/useScrollPosition";
 import DataInput from "../Components/DataInput";
+import CourierReviews from "../Components/CourierReviews";
 
 const getCurrentDate = () => {
     const today = new Date();
@@ -354,6 +355,8 @@ export default function CourierAggregatorPage() {
                     })}>
                         Статус: {courier.onTheLine ? "Активен" : "Неактивен"}
                     </div>
+                    <div>|</div>
+                    <div>Версия приложения: {courier.appVersion || "Не указана"}</div>
                 </div>
             </Li>
             <Li>
@@ -394,7 +397,8 @@ export default function CourierAggregatorPage() {
                     </MyButton>
                 </div>
             </Li>
-            
+            {userData?.role === "superAdmin" && <CourierReviews courierId={id} />}
+
             <Div />
             <Div>
                 <div className="flex items-center gap-x-2 flex-wrap">

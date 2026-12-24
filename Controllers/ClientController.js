@@ -918,33 +918,19 @@ export const checkClientsCoincidences = async (req, res) => {
 export const clientAddPassword = async (req, res) => {
     try {
         const { clientId } = req.body;
-    
-        // Находим текущего клиента
-        const client = await Client.findById(clientId);
-        if (!client) {
-            return res
-            .status(404)
-            .json({ success: false, message: "Client not found" });
-        }
+
+        const client = await loadAccessibleClient(req, clientId);
         const salt = await bcrypt.genSalt(10);
         const hash = await bcrypt.hash(req.body.password, salt);
 
-        client.bonus = 0
-        client.haveCompletedOrder = false
         client.password = hash
         await client.save()
 
-        const clientIdOrder = client?._id
-
-        await Order.updateMany(
-            { client: clientIdOrder }, // Условие поиска
-            {
-                $set: { clientReview: 5, clientNotes: ["Быстрая доставка"] } // Обновление полей
-            }
-        );
-
         res.json({ success: true, message: "Данные успешно изменены" });
     } catch (error) {
+        if (error instanceof ClientAccessError) {
+            return res.status(error.status).json({ success: false, message: error.message });
+        }
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",

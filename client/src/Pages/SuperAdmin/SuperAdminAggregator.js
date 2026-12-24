@@ -194,6 +194,8 @@ export default function SuperAdminAggregator() {
                                     <div>|</div>
                                     <div>{courier.phone}</div>
                                     <div>|</div>
+                                    <div>Версия: {courier.appVersion || "не указана"}</div>
+                                    <div>|</div>
                                     <div className={clsx("", {
                                         "text-green-500": courier.onTheLine,
                                         "text-red-500": !courier.onTheLine
@@ -222,6 +224,8 @@ export default function SuperAdminAggregator() {
                                     <div className="text-yellow-400">⭐ {courier.raiting || 0}</div>
                                     <div>|</div>
                                     <div>{courier.phone}</div>
+                                    <div>|</div>
+                                    <div>Версия: {courier.appVersion || "не указана"}</div>
                                     <div>|</div>
                                     <div className={clsx("", {
                                         "text-green-500": courier.onTheLine,

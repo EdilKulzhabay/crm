@@ -21,6 +21,7 @@ import {
     BottleOwnershipController,
     AnalyticsController,
     CourierAggregatorController,
+    CourierReviewController,
     AquaMarketController,
     FaqController,
     PaymentController,
@@ -43,9 +44,11 @@ import {
     DeliveryPartnerAdminController,
     ClientActivityController,
     VodoleyController,
+    DispatchPlanController,
 } from "./Controllers/index.js";
 import checkAuth from "./utils/checkAuth.js";
 import checkAdsApiKey from "./utils/checkAdsApiKey.js";
+import requireDispatchAgentKey from "./utils/requireDispatchAgentKey.js";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -64,6 +67,14 @@ import checkAuthAggregator from "./utils/checkAuthAggregator.js";
 import checkAuthPartner from "./utils/checkAuthPartner.js";
 import requireVerifiedPartner from "./utils/requireVerifiedPartner.js";
 import requireSuperAdmin from "./utils/requireSuperAdmin.js";
+import {
+    crmOrAnyAquaMarket,
+    crmOrAnyCourier,
+    crmOrOwnAquaMarket,
+    crmOrOwnCourier,
+    crmStaff,
+    crmUser,
+} from "./utils/crmAccess.js";
 import { requireDepartment, requireDepartmentOrSuperAdmin } from "./utils/requireDepartmentAccess.js";
 import checkAuthCarWash from "./utils/checkAuthCarWash.js";
 import checkAuthDeliveryPartner from "./utils/checkAuthDeliveryPartner.js";
@@ -115,7 +126,9 @@ app.post(
 app.use(express.json({ limit: "5mb" }));
 app.use(express.text());
 app.use(express.urlencoded({ extended: true, limit: "5mb" })); // Для поддержки URL-encoded данных
-app.use("/static", express.static("/home/ubuntu/crm"));
+// Только папки с картинками: вся папка проекта отдавала бы наружу код и ключи (FireBase/)
+const PUBLIC_IMAGE_DIRS = ["addressImages", "accessoriesImages"];
+PUBLIC_IMAGE_DIRS.forEach((dir) => app.use(`/static/${dir}`, express.static(path.join(__dirname, dir))));
 
 
 const upload = multer({ dest: "uploads/" });
@@ -244,29 +257,29 @@ io.on("connection", (socket) => {
 
 //////OTHER
 
-app.get("/getAllUsersNCouriers", OtherController.getAllUsersNCouriers);
+app.get("/getAllUsersNCouriers", crmUser, OtherController.getAllUsersNCouriers);
 app.get("/getMainPageInfo", checkAuth, OtherController.getMainPageInfo);
 app.get("/getMainPageInfoSA", checkAuth, OtherController.getMainPageInfoSA);
 app.post("/deleteUser", checkAuth, OtherController.deleteUser);
-app.post("/addPickup", OtherController.addPickup);
-app.post("/getPickupInfo", OtherController.getPickupInfo)
-app.post("/sendNotificationToClients", OtherController.sendNotificationToClients)
-app.post("/sendNotification", OtherController.sendNotification)
-app.post("/getClientsWithPushToken", OtherController.getClientsWithPushToken)
-app.get("/getSupportContacts", OtherController.getSupportContacts)
-app.post("/deleteSupportContact", OtherController.deleteSupportContact)
-app.post("/getSupportMessagesAdmin", OtherController.getSupportMessagesAdmin)
+app.post("/addPickup", crmStaff, OtherController.addPickup);
+app.post("/getPickupInfo", crmStaff, OtherController.getPickupInfo)
+app.post("/sendNotificationToClients", checkAuth, requireSuperAdmin, OtherController.sendNotificationToClients)
+app.post("/sendNotification", checkAuth, requireSuperAdmin, OtherController.sendNotification)
+app.post("/getClientsWithPushToken", checkAuth, requireSuperAdmin, OtherController.getClientsWithPushToken)
+app.get("/getSupportContacts", crmUser, OtherController.getSupportContacts)
+app.post("/deleteSupportContact", crmUser, OtherController.deleteSupportContact)
+app.post("/getSupportMessagesAdmin", crmUser, OtherController.getSupportMessagesAdmin)
 
 /////USER
 app.get("/getMe", checkAuth, UserController.getMe);
 app.get("/getAllFranchisee", checkAuth, UserController.getAllFranchisee);
 app.get("/getAllFranchiseeforChangeClientFranchisee", checkAuth, requireSuperAdmin, UserController.getAllFranchiseeforChangeClientFranchisee);
-app.post("/register", UserController.register);
+app.post("/register", checkAuth, requireSuperAdmin, UserController.register);
 app.post("/login", UserController.login);
-app.post("/getFranchiseeById", UserController.getFranchiseeById);
-app.post("/updateFranchisee", UserController.updateFranchisee);
-app.post("/deleteFranchisee", UserController.deleteFranchisee);
-app.post("/searchFrinchisee", UserController.searchFrinchisee);
+app.post("/getFranchiseeById", crmUser, UserController.getFranchiseeById);
+app.post("/updateFranchisee", checkAuth, requireSuperAdmin, UserController.updateFranchisee);
+app.post("/deleteFranchisee", checkAuth, requireSuperAdmin, UserController.deleteFranchisee);
+app.post("/searchFrinchisee", crmUser, UserController.searchFrinchisee);
 app.post("/changePassword", checkAuth, UserController.changePassword);
 app.post(
     "/updateNotificationStatus",
@@ -278,38 +291,38 @@ app.post(
     checkAuth,
     UserController.updateNotificationTypes
 );
-app.post("/getFranchiseeClients", UserController.getFranchiseeClients);
+app.post("/getFranchiseeClients", crmUser, UserController.getFranchiseeClients);
 app.post("/updateFranchiseeDataB", checkAuth, requireSuperAdmin, UserController.updateFranchiseeDataB);
 
 //////Subscriptions
-app.get("/getAllSubscriptions", SubscriptionController.getAllSubscriptions);
-app.post("/addSubscription", SubscriptionController.addSubscription);
-app.post("/getSubscriptionById", SubscriptionController.getSubscriptionById);
-app.post("/deleteSubscription", SubscriptionController.deleteSubscription);
+app.get("/getAllSubscriptions", crmUser, SubscriptionController.getAllSubscriptions);
+app.post("/addSubscription", crmUser, SubscriptionController.addSubscription);
+app.post("/getSubscriptionById", checkAuth, requireSuperAdmin, SubscriptionController.getSubscriptionById);
+app.post("/deleteSubscription", crmUser, SubscriptionController.deleteSubscription);
 
 ///////CLIENT
 app.get("/getFreeInfo", checkAuth, ClientController.getFreeInfo);
 app.post("/getDenyVerfifcation", checkAuth, ClientController.getDenyVerfifcation);
-app.post("/addClient", ClientController.addClient);
+app.post("/addClient", crmUser, ClientController.addClient);
 app.post("/getClients", checkAuth, ClientController.getClients);
 app.get("/getClientSources", checkAuth, ClientController.getClientSources);
 app.post("/searchClient", checkAuth, ClientController.searchClient);
-app.post("/deleteClient", ClientController.deleteClient);
-app.post("/deleteClientAdmin", ClientController.deleteClientAdmin);
-app.post("/getClientDataForId", ClientController.getClientDataForId);
-app.post("/deleteClientAdress", ClientController.deleteClientAdress);
-app.post("/updateClientData", ClientController.updateClientData);
+app.post("/deleteClient", checkAuth, requireSuperAdmin, ClientController.deleteClient);
+app.post("/deleteClientAdmin", crmUser, ClientController.deleteClientAdmin);
+app.post("/getClientDataForId", crmUser, ClientController.getClientDataForId);
+app.post("/deleteClientAdress", crmUser, ClientController.deleteClientAdress);
+app.post("/updateClientData", crmUser, ClientController.updateClientData);
 app.post("/updateClientAdditionalPhones", checkAuth, ClientController.updateClientAdditionalPhones);
-app.post("/getClientOperationLog", ClientController.getClientOperationLog);
-app.post("/updateClientOperationLog", ClientController.updateClientOperationLog);
-app.post("/updateClientFranchisee", ClientController.updateClientFranchisee);
+app.post("/getClientOperationLog", crmUser, ClientController.getClientOperationLog);
+app.post("/updateClientOperationLog", crmUser, ClientController.updateClientOperationLog);
+app.post("/updateClientFranchisee", checkAuth, requireSuperAdmin, ClientController.updateClientFranchisee);
 app.post("/getClientsForExcel", checkAuth, ClientController.getClientsForExcel);
 app.post("/getFranchiseeClientsWithRecentOrders", checkAuth, ClientController.getFranchiseeClientsWithRecentOrders);
-app.post("/getNotVerifyClients", ClientController.getNotVerifyClients);
-app.post("/clientAddPassword", ClientController.clientAddPassword);
-app.get("/checkClientsCoincidences", ClientController.checkClientsCoincidences)
-app.get("/addPhoneForAddress", ClientController.addPhoneForAddress)
-app.post("/transferOrders", ClientController.transferOrders)
+app.post("/getNotVerifyClients", crmUser, ClientController.getNotVerifyClients);
+app.post("/clientAddPassword", crmUser, ClientController.clientAddPassword);
+app.get("/checkClientsCoincidences", checkAuth, requireSuperAdmin, ClientController.checkClientsCoincidences)
+app.get("/addPhoneForAddress", checkAuth, requireSuperAdmin, ClientController.addPhoneForAddress)
+app.post("/transferOrders", crmUser, ClientController.transferOrders)
 app.get("/getInvoiceGlobalCounter", checkAuth, InvoiceCounterController.getInvoiceGlobalCounter);
 app.post("/setInvoiceGlobalCounter", checkAuth, InvoiceCounterController.setInvoiceGlobalCounter);
 app.get("/getMobileOrderCutoffSettings", checkAuth, MobileAppSettingsController.getMobileOrderCutoffSettings);
@@ -324,7 +337,7 @@ app.get("/getFreeInfoCourier", checkAuth, CourierController.getFreeInfoCourier);
 app.get("/getFirstOrderForToday", checkAuth, CourierController.getFirstOrderForToday);
 app.get("/getCourierRating", checkAuth, CourierController.getCourierRating);
 app.post("/updateOrderList", checkAuth, CourierController.updateOrderList);
-app.post("/addCourier", CourierController.addCourier);
+app.post("/addCourier", crmUser, CourierController.addCourier);
 app.post("/getCouriers", checkAuth, CourierController.getCouriers);
 app.post("/searchCourier", checkAuth, CourierController.searchCourier);
 app.post(
@@ -332,47 +345,47 @@ app.post(
     checkAuth,
     CourierController.getCourierDataForId
 );
-app.post("/updateCourierData", CourierController.updateCourierData);
-app.post("/deleteCourier", CourierController.deleteCourier);
-app.post("/getActiveOrdersCourier", CourierController.getActiveOrdersCourier)
-app.post("/getDeliveredOrdersCourier", CourierController.getDeliveredOrdersCourier)
-app.post("/getDeliveredOrdersCourierTagCounts", CourierController.getDeliveredOrdersCourierTagCounts)
+app.post("/updateCourierData", crmUser, CourierController.updateCourierData);
+app.post("/deleteCourier", crmUser, CourierController.deleteCourier);
+app.post("/getActiveOrdersCourier", crmStaff, CourierController.getActiveOrdersCourier)
+app.post("/getDeliveredOrdersCourier", crmStaff, CourierController.getDeliveredOrdersCourier)
+app.post("/getDeliveredOrdersCourierTagCounts", crmStaff, CourierController.getDeliveredOrdersCourierTagCounts)
 app.post("/updateCourierOrderStatus", checkAuth, CourierController.updateCourierOrderStatus)
 
 ///////PROMOCODE
-app.post("/addPromoCode", PromoCodeController.addPromoCode);
-app.post("/getPromoCodes", PromoCodeController.getPromoCodes);
-app.post("/searchPromoCode", PromoCodeController.searchPromoCode);
-app.post("/deletePromoCode", PromoCodeController.deletePromoCode);
+app.post("/addPromoCode", crmUser, PromoCodeController.addPromoCode);
+app.post("/getPromoCodes", crmUser, PromoCodeController.getPromoCodes);
+app.post("/searchPromoCode", crmUser, PromoCodeController.searchPromoCode);
+app.post("/deletePromoCode", crmUser, PromoCodeController.deletePromoCode);
 
 ///////ORDER
 app.get("/getFreeInfoOrder", checkAuth, OrderController.getFreeInfoOrder);
-app.get("/clearOrdersForAggregator", OrderController.clearOrdersForAggregator)
+app.get("/clearOrdersForAggregator", checkAuth, requireSuperAdmin, OrderController.clearOrdersForAggregator)
 app.post("/getAdditionalOrders", checkAuth, OrderController.getAdditionalOrders);
 app.get("/getActiveOrdersKol", checkAuth, OrderController.getActiveOrdersKol)
 app.post("/addOrder", checkAuth, OrderController.addOrder);
 app.post("/addOrder2", checkAuth, checkRole(["user"]), OrderController.addOrder2);
 app.post("/getOrders", checkAuth, OrderController.getOrders);
-app.post("/getClientOrders", OrderController.getClientOrders);
+app.post("/getClientOrders", crmUser, OrderController.getClientOrders);
 app.post("/getOrdersForExcel", checkAuth, OrderController.getOrdersForExcel);
 app.post("/getClientOrdersForExcel", checkAuth, OrderController.getClientOrdersForExcel);
-app.post("/getOrderDataForId", OrderController.getOrderDataForId);
+app.post("/getOrderDataForId", crmOrAnyCourier, OrderController.getOrderDataForId);
 app.post("/updateOrder", checkAuth, OrderController.updateOrder);
 app.post("/updateOrderAddress", checkAuth, OrderController.updateOrderAddress);
-app.post("/updateOrderTransfer", OrderController.updateOrderTransfer);
+app.post("/updateOrderTransfer", crmUser, OrderController.updateOrderTransfer);
 app.post("/getCompletedOrders", checkAuth, OrderController.getCompletedOrders)
 app.post("/deleteOrder", checkAuth, OrderController.deleteOrder)
-app.post("/getOrdersForAggregator", OrderController.getOrdersForAggregator)
-app.get("/fixRinat", OrderController.fixRinat)
+app.post("/getOrdersForAggregator", checkAuth, requireSuperAdmin, OrderController.getOrdersForAggregator)
+app.get("/fixRinat", checkAuth, requireSuperAdmin, OrderController.fixRinat)
 app.post("/sendOrderChatMessage", OrderChatController.sendMessageAsClient);
 app.post("/getOrderChatMessages", OrderChatController.getMessagesAsClient);
-app.post("/getCancelledOrders", OrderController.getCancelledOrders)
-app.get("/getCancelledOrdersCount", OrderController.getCancelledOrdersCount)
-app.get("/getResultForToday", OrderController.getResultForToday)
-app.post("/toTomorrow", OrderController.toTomorrow)
-app.post("/addOrderToAggregator", OrderController.addOrderToAggregator)
-app.get("/getAllOrderForToday", OrderController.getAllOrderForToday)
-app.get("/fixOrdersSum", OrderController.fixOrdersSum)
+app.post("/getCancelledOrders", crmUser, OrderController.getCancelledOrders)
+app.get("/getCancelledOrdersCount", crmUser, OrderController.getCancelledOrdersCount)
+app.get("/getResultForToday", checkAuth, requireSuperAdmin, OrderController.getResultForToday)
+app.post("/toTomorrow", crmUser, OrderController.toTomorrow)
+app.post("/addOrderToAggregator", crmUser, OrderController.addOrderToAggregator)
+app.get("/getAllOrderForToday", crmUser, OrderController.getAllOrderForToday)
+app.get("/fixOrdersSum", checkAuth, requireSuperAdmin, OrderController.fixOrdersSum)
 //////DEPARTMENT
 app.get("/getDepartments", checkAuth, requireSuperAdmin, DepartmentController.getDepartments)
 app.get("/getFirstQueue", checkAuth, requireDepartment, DepartmentController.getFirstQueue)
@@ -415,9 +428,9 @@ app.post("/getReceivHistory", checkAuth, requireDepartment, DepartmentController
 app.post("/syncFranchiseeCourierData", checkAuth, requireSuperAdmin, DepartmentController.syncFranchiseeCourierData)
 
 ////////NOTIFICATION
-app.post("/getNotifications", NotificationController.getNotifications);
-app.post("/getNotificationDataForId", NotificationController.getNotificationDataForId);
-app.post("/deleteNotification", NotificationController.deleteNotification);
+app.post("/getNotifications", crmUser, NotificationController.getNotifications);
+app.post("/getNotificationDataForId", crmUser, NotificationController.getNotificationDataForId);
+app.post("/deleteNotification", crmUser, NotificationController.deleteNotification);
 
 
 //////MOBILE
@@ -445,9 +458,9 @@ app.post("/syncBankStatementAdmin", checkAuth, requireSuperAdmin, InvoiceControl
 app.post("/updateClientDataMobile", MobileController.updateClientDataMobile);
 app.post("/sendSupportMessage", MobileController.sendSupportMessage);
 app.post("/getSupportMessages", MobileController.getSupportMessages);
-app.post("/replyToSupportMessage", MobileController.replyToSupportMessage);
+app.post("/replyToSupportMessage", crmUser, MobileController.replyToSupportMessage);
 app.post("/deleteClientMobile", MobileController.deleteClientMobile);
-app.post("/createTestAccount", MobileController.createTestAccount);
+app.post("/createTestAccount", checkAuth, requireSuperAdmin, MobileController.createTestAccount);
 app.post("/refreshToken", MobileController.refreshToken);
 app.post("/logOutClient", MobileController.logOutClient);
 app.post("/addOrderClientMobile", MobileController.addOrderClientMobile);
@@ -520,17 +533,22 @@ app.post("/setDeliveryPartnerStatusAdmin", checkAuth, requireSuperAdmin, Deliver
 app.post("/searchCouriersForDeliveryPartnerAdmin", checkAuth, requireSuperAdmin, DeliveryPartnerAdminController.searchCouriersForDeliveryPartnerAdmin);
 app.post("/setCourierDeliveryPartnerAdmin", checkAuth, requireSuperAdmin, DeliveryPartnerAdminController.setCourierDeliveryPartnerAdmin);
 ////////ANALYTICS
-app.post("/getAnalyticsData", AnalyticsController.getAnalyticsData)
-app.post("/getChartByOp", AnalyticsController.getChartByOp)
-app.post("/getClientsByOpForm", AnalyticsController.getClientsByOpForm)
-app.post("/getAdditionalRevenue", AnalyticsController.getAdditionalRevenue)
-app.post("/getFranchiseeAnalytics", AnalyticsController.getFranchiseeAnalytics)
-app.post("/getSAGeneralInfo", AnalyticsController.getSAGeneralInfo)
+app.post("/getAnalyticsData", crmUser, AnalyticsController.getAnalyticsData)
+app.post("/getChartByOp", crmUser, AnalyticsController.getChartByOp)
+app.post("/getClientsByOpForm", crmUser, AnalyticsController.getClientsByOpForm)
+app.post("/getAdditionalRevenue", crmUser, AnalyticsController.getAdditionalRevenue)
+app.post("/getFranchiseeAnalytics", crmUser, AnalyticsController.getFranchiseeAnalytics)
+app.post("/getSAGeneralInfo", crmUser, AnalyticsController.getSAGeneralInfo)
 
 ////////ADS PARTNER API (отдельный ключ для рекламного агентства, см. utils/checkAdsApiKey.js)
 app.get("/ads/registrations", checkAdsApiKey, AdsAnalyticsController.getRegistrations)
 app.get("/ads/orders", checkAdsApiKey, AdsAnalyticsController.getOrders)
 app.get("/ads/repeat-orders", checkAdsApiKey, AdsAnalyticsController.getRepeatOrders)
+
+////////DISPATCH AGENT (ИИ-диспетчер на Mac mini: свой ключ, только подсказки — заказы не назначает)
+app.get("/dispatchAgent/snapshot", requireDispatchAgentKey, DispatchPlanController.getDispatchSnapshot)
+app.post("/dispatchAgent/plan", requireDispatchAgentKey, DispatchPlanController.saveDispatchPlan)
+app.get("/dispatchPlan", checkAuth, requireSuperAdmin, DispatchPlanController.getDispatchPlan)
 
 ////////TRACKING (зеркало клиентского Meta Pixel с App-лендинга в CAPI, см. utils/metaConversionsApi.js)
 app.post("/api/track-download", TrackingController.trackDownload)
@@ -538,59 +556,60 @@ app.post("/api/track-download", TrackingController.trackDownload)
 /////////////COURIERAGGREGATOR
 app.post("/courierAggregatorTestLog", CourierAggregatorController.courierAggregatorTestLog)
 app.get("/getCourierAggregatorData", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorData)
-app.get("/appointmentFranchisee", CourierAggregatorController.appointmentFranchisee)
+app.get("/appointmentFranchisee", checkAuth, requireSuperAdmin, CourierAggregatorController.appointmentFranchisee)
 app.get("/getCourierAggregatorIncome", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorIncome)
 app.get("/getCourierAggregatorAvailableIncome", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorAvailableIncome)
 app.get("/getCourierAggregatorDeliveredBottlesToday", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorDeliveredBottlesToday)
 app.get("/getCourierAggregatorCashIncome", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorCashIncome)
 app.get("/getCourierAggregatorRating", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorRating)
-app.post("/getCourierAggregatorIncomeLogs", CourierAggregatorController.getCourierAggregatorIncomeLogs)
-app.post("/deleteCourierAggregatorIncomeLog", CourierAggregatorController.deleteCourierAggregatorIncomeLog)
-app.post("/updateCourierAggregatorIncomeLogOpForm", CourierAggregatorController.updateCourierAggregatorIncomeLogOpForm)
-app.post("/createCourierAggregator", CourierAggregatorController.createCourierAggregator)
+app.post("/getCourierReviewsAdmin", checkAuth, requireSuperAdmin, CourierReviewController.getCourierReviewsAdmin)
+app.post("/getCourierAggregatorIncomeLogs", crmUser, CourierAggregatorController.getCourierAggregatorIncomeLogs)
+app.post("/deleteCourierAggregatorIncomeLog", crmUser, CourierAggregatorController.deleteCourierAggregatorIncomeLog)
+app.post("/updateCourierAggregatorIncomeLogOpForm", crmUser, CourierAggregatorController.updateCourierAggregatorIncomeLogOpForm)
+app.post("/createCourierAggregator", checkAuth, requireSuperAdmin, CourierAggregatorController.createCourierAggregator)
 app.post("/courierAggregatorSendCode", CourierAggregatorController.courierAggregatorSendCode)
-app.post("/getCourierAggregatorDataForAdmin", CourierAggregatorController.getCourierAggregatorDataForAdmin)
+app.post("/getCourierAggregatorDataForAdmin", crmUser, CourierAggregatorController.getCourierAggregatorDataForAdmin)
 app.post("/courierAggregatorCodeConfirm", CourierAggregatorController.courierAggregatorCodeConfirm)
 app.post("/courierAggregatorLogin", CourierAggregatorController.courierAggregatorLogin)
 app.post("/courierAggregatorRegister", CourierAggregatorController.courierAggregatorRegister)
-app.post("/updateCourierAggregatorData", CourierAggregatorController.updateCourierAggregatorData)
-app.post("/updateCourierAggregatorDataFull", CourierAggregatorController.updateCourierAggregatorDataFull)
+app.post("/updateCourierAggregatorData", crmOrOwnCourier, CourierAggregatorController.updateCourierAggregatorData)
+app.post("/updateCourierAggregatorDataFull", crmOrOwnCourier, CourierAggregatorController.updateCourierAggregatorDataFull)
 app.post("/completeOrderCourierAggregator", checkAuthAggregator, CourierAggregatorController.completeOrderCourierAggregator)
 app.post("/getCourierAggregatorOrdersHistory", checkAuthAggregator, CourierAggregatorController.getCourierAggregatorOrdersHistory)
 app.post("/cancelOrderCourierAggregator", checkAuthAggregator, CourierAggregatorController.cancelOrderCourierAggregator)
 app.post("/createOrderKaspiQrCourierAggregator", checkAuthAggregator, CourierAggregatorController.createOrderKaspiQrCourierAggregator)
 app.post("/checkOrderKaspiQrCourierAggregator", checkAuthAggregator, CourierAggregatorController.checkOrderKaspiQrCourierAggregator)
 app.post("/requestWithdrawalCourierAggregator", checkAuthAggregator, CourierAggregatorController.requestWithdrawalCourierAggregator)
-app.post("/getCourierAggregators", CourierAggregatorController.getCourierAggregators)
-app.post("/getOrdersWithCourierAggregator", CourierAggregatorController.getOrdersWithCourierAggregator)
+app.post("/getCourierAggregators", crmUser, CourierAggregatorController.getCourierAggregators)
+app.post("/getOrdersWithCourierAggregator", crmUser, CourierAggregatorController.getOrdersWithCourierAggregator)
 app.post("/courier/sendOrderChatMessage", checkAuthAggregator, OrderChatController.sendMessageAsCourier);
 app.post("/courier/getOrderChatMessages", checkAuthAggregator, OrderChatController.getMessagesAsCourier);
-app.post("/getCompletedOrCancelledOrdersFromCourierAggregator", CourierAggregatorController.getCompletedOrCancelledOrdersFromCourierAggregator)
-app.post("/clearCourierAggregatorOrders", CourierAggregatorController.clearCourierAggregatorOrders)
-app.get("/getActiveCourierAggregators", CourierAggregatorController.getActiveCourierAggregators)
-app.get("/getAllCouriersWithOrderCount", CourierAggregatorController.getAllCouriersWithOrderCount)
-app.post("/assignOrderToCourier", CourierAggregatorController.assignOrderToCourier)
-app.post("/removeOrderFromCourier", CourierAggregatorController.removeOrderFromCourier)
-app.post("/assignAquaMarketToCourier", CourierAggregatorController.assignAquaMarketToCourier)
-app.post("/resendNotificationToCourier", CourierAggregatorController.resendNotificationToCourier)
-app.post("/updateCourierOrdersSequence", CourierAggregatorController.updateCourierOrdersSequence)
-app.post("/resetCourierOrders", CourierAggregatorController.resetCourierOrders)
+app.post("/getCompletedOrCancelledOrdersFromCourierAggregator", crmUser, CourierAggregatorController.getCompletedOrCancelledOrdersFromCourierAggregator)
+app.post("/clearCourierAggregatorOrders", crmUser, CourierAggregatorController.clearCourierAggregatorOrders)
+app.get("/getActiveCourierAggregators", crmOrAnyAquaMarket, CourierAggregatorController.getActiveCourierAggregators)
+app.get("/getAllCouriersWithOrderCount", crmUser, CourierAggregatorController.getAllCouriersWithOrderCount)
+app.post("/assignOrderToCourier", crmUser, CourierAggregatorController.assignOrderToCourier)
+app.post("/removeOrderFromCourier", crmUser, CourierAggregatorController.removeOrderFromCourier)
+app.post("/assignAquaMarketToCourier", crmUser, CourierAggregatorController.assignAquaMarketToCourier)
+app.post("/resendNotificationToCourier", crmUser, CourierAggregatorController.resendNotificationToCourier)
+app.post("/updateCourierOrdersSequence", crmUser, CourierAggregatorController.updateCourierOrdersSequence)
+app.post("/resetCourierOrders", crmUser, CourierAggregatorController.resetCourierOrders)
 app.post("/needToGiveTheOrderToCourier", CourierAggregatorController.needToGiveTheOrderToCourier)
-app.post("/testPushNotificationClient", CourierAggregatorController.testPushNotificationClient)
-app.post("/changePasswordCourierAggregator", CourierAggregatorController.changePasswordCourierAggregator)
-app.post("/deleteCourierAggregator", CourierAggregatorController.deleteCourierAggregator)
+app.post("/testPushNotificationClient", checkAuth, requireSuperAdmin, CourierAggregatorController.testPushNotificationClient)
+app.post("/changePasswordCourierAggregator", crmUser, CourierAggregatorController.changePasswordCourierAggregator)
+app.post("/deleteCourierAggregator", crmOrOwnCourier, CourierAggregatorController.deleteCourierAggregator)
 
 /////////////AQUAMARKET
-app.post("/addAquaMarket", AquaMarketController.addAquaMarket)
-app.post("/getAquaMarkets", AquaMarketController.getAquaMarkets)
-app.post("/getAquaMarketData", AquaMarketController.getAquaMarketData)
-app.post("/updateAquaMarketData", AquaMarketController.updateAquaMarketData)
-app.post("/deleteAquaMarket", AquaMarketController.deleteAquaMarket)
-app.post("/getAquaMarketHistory", AquaMarketController.getAquaMarketHistory)
-app.post("/aquaMarketAction", AquaMarketController.aquaMarketAction)
-app.post("/aquaMarketFill", AquaMarketController.aquaMarketFill)
+app.post("/addAquaMarket", crmUser, AquaMarketController.addAquaMarket)
+app.post("/getAquaMarkets", crmUser, AquaMarketController.getAquaMarkets)
+app.post("/getAquaMarketData", crmOrOwnAquaMarket, AquaMarketController.getAquaMarketData)
+app.post("/updateAquaMarketData", crmOrOwnAquaMarket, AquaMarketController.updateAquaMarketData)
+app.post("/deleteAquaMarket", crmUser, AquaMarketController.deleteAquaMarket)
+app.post("/getAquaMarketHistory", crmOrOwnAquaMarket, AquaMarketController.getAquaMarketHistory)
+app.post("/aquaMarketAction", crmOrOwnAquaMarket, AquaMarketController.aquaMarketAction)
+app.post("/aquaMarketFill", crmOrOwnAquaMarket, AquaMarketController.aquaMarketFill)
 app.post("/aquaMarketLogin", AquaMarketController.aquaMarketLogin)
-app.post("/getAquaMarketPickupPayments", AquaMarketController.getAquaMarketPickupPayments)
+app.post("/getAquaMarketPickupPayments", crmUser, AquaMarketController.getAquaMarketPickupPayments)
 app.post("/getAquaMarketGivingAnalytics", checkAuth, requireSuperAdmin, AquaMarketController.getAquaMarketGivingAnalytics)
 
 ///////FA MOBILE
@@ -615,10 +634,10 @@ app.get("/getFranchiseeBottleReportMobile", FAMobileController.getFranchiseeBott
 app.get("/getFranchiseeBottleLocationsMobile", FAMobileController.getFranchiseeBottleLocationsMobile)
 
 ///////FAQ
-app.post("/addFaq", FaqController.addFaq);
+app.post("/addFaq", crmUser, FaqController.addFaq);
 app.get("/getFaq", FaqController.getFaq);
-app.post("/updateFaq", FaqController.updateFaq);
-app.post("/deleteFaq", FaqController.deleteFaq);
+app.post("/updateFaq", checkAuth, requireSuperAdmin, FaqController.updateFaq);
+app.post("/deleteFaq", crmUser, FaqController.deleteFaq);
 
 ///////PAYMENT (Pay Plus → API ventrapay.net)
 app.use("/api/payment", paymentRoutes);
@@ -644,10 +663,10 @@ app.post(
 // /api/apipay/webhook зарегистрирован выше с express.raw()
 
 ///////BUSSINESSCENTER
-app.post("/getActiveCourierAggregatorsForBussinessCenter", BussinessCenterController.getActiveCourierAggregatorsForBussinessCenter)
-app.post("/getActiveOrdersForBussinessCenter", BussinessCenterController.getActiveOrdersForBussinessCenter)
-app.post("/getCompletedOrdersForBussinessCenter", BussinessCenterController.getCompletedOrdersForBussinessCenter)
-app.post("/getCancelledOrdersForBussinessCenter", BussinessCenterController.getCancelledOrdersForBussinessCenter)
+app.post("/getActiveCourierAggregatorsForBussinessCenter", crmUser, BussinessCenterController.getActiveCourierAggregatorsForBussinessCenter)
+app.post("/getActiveOrdersForBussinessCenter", crmUser, BussinessCenterController.getActiveOrdersForBussinessCenter)
+app.post("/getCompletedOrdersForBussinessCenter", crmUser, BussinessCenterController.getCompletedOrdersForBussinessCenter)
+app.post("/getCancelledOrdersForBussinessCenter", crmUser, BussinessCenterController.getCancelledOrdersForBussinessCenter)
 
 app.post("/riseAgency", (req, res) => {
     const expectedToken = process.env.RISE_AGENCY_API_TOKEN;

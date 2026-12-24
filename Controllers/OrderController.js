@@ -9,6 +9,7 @@ import { pushNotification } from "../pushNotification.js";
 import getLocationsLogicQueue from "../utils/getLocationsLogicQueue.js";
 import CourierAggregator from "../Models/CourierAggregator.js";
 import { getDateAlmaty } from "../utils/dateUtils.js";
+import { FRANCHISEES_OUTSIDE_DISPATCH } from "../utils/dispatchFranchisees.js";
 import { DELETABLE_ORDER_FILTER, FINISHED_ORDER_STATUSES, isOrderDeletionBlocked } from "../utils/orderCourierAssignment.js";
 import { ClientSourceError, clientSourceCondition, loadOrderSource } from "../utils/clientSource.js";
 import { canUserAccessClient } from "../utils/crmClientAccess.js";
@@ -1426,13 +1427,7 @@ export const getAllOrderForToday = async (req, res) => {
 
         const orders = await Order.find({
             "date.d": todayString,
-            franchisee: { 
-                $nin: [
-                    new mongoose.Types.ObjectId('67010493e6648af4cb0213b7'),
-                    new mongoose.Types.ObjectId('66fc0cc6953c2dbbc86c2132'),
-                    new mongoose.Types.ObjectId('66fc0d01953c2dbbc86c2135')
-                ]
-            }
+            franchisee: { $nin: FRANCHISEES_OUTSIDE_DISPATCH }
         }).populate("client").populate("courierAggregator", "fullName _id")
         
         res.json({ orders })

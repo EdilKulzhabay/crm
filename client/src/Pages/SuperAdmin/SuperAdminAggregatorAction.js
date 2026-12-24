@@ -49,6 +49,14 @@ const createStarIcon = () => {
 
 const urgentBadgeHtml = `<div style="position:absolute; top:-4px; right:-4px; width:14px; height:14px; background:#dc2626; color:white; border-radius:50%; font-size:10px; font-weight:bold; line-height:14px; text-align:center; box-shadow:0 0 0 1px white;">!</div>`;
 
+/** Заказ создан не сегодня: иконка возраста у него всегда «7+ часов», хотя он не просрочен */
+const oldOrderDotHtml = `<div style="position:absolute; top:-4px; left:-4px; width:4px; height:4px; background:#dc2626; border-radius:50%; box-shadow:0 0 0 1px white;"></div>`;
+
+const ALMATY_UTC_OFFSET_MS = 5 * 60 * 60 * 1000;
+const almatyDay = (date) => new Date(new Date(date).getTime() + ALMATY_UTC_OFFSET_MS).toISOString().slice(0, 10);
+
+const isCreatedBeforeToday = (order) => Boolean(order.createdAt) && almatyDay(order.createdAt) < almatyDay(Date.now());
+
 const createUrgentIcon = () => {
     return L.divIcon({
         className: 'custom-div-icon',
@@ -137,6 +145,7 @@ const createOrderIcon = (order) => {
         html: `<div style="position:relative;display:inline-block;${outline}">
             ${lineHtml}
             <img src="${imgSrc}" style="width:20px;height:20px;display:block;" />
+            ${!isDelivered && isCreatedBeforeToday(order) ? oldOrderDotHtml : ''}
             ${order.isUrgent ? urgentBadgeHtml : ''}
         </div>`,
         iconSize: [20, showLine ? 24 : 20],
@@ -809,6 +818,13 @@ export default function SuperAdminAggregatorAction() {
                         <span className="text-sm">С назначенным временем доставки</span>
                     </div>
                     <div className="flex items-center gap-2">
+                        <div style={{position:'relative',width:20,height:20}}>
+                            <img src={img5} style={{width:20,height:20}} alt="" />
+                            <div style={{position:'absolute',top:-4,left:-4,width:4,height:4,background:'#dc2626',borderRadius:'50%'}}></div>
+                        </div>
+                        <span className="text-sm">Красная точка — создан не сегодня</span>
+                    </div>
+                    <div className="flex items-center gap-2">
                         <img src={imgDelivered} style={{width:20,height:20}} alt="" />
                         <span className="text-sm">Доставлен</span>
                     </div>
@@ -1267,6 +1283,13 @@ export default function SuperAdminAggregatorAction() {
                         <div className="flex items-center gap-2">
                             <img src={imgTime} style={{width:20,height:20}} alt="" />
                             <span className="text-sm">С назначенным временем доставки</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <div style={{position:'relative',width:20,height:20}}>
+                                <img src={img5} style={{width:20,height:20}} alt="" />
+                                <div style={{position:'absolute',top:-4,left:-4,width:4,height:4,background:'#dc2626',borderRadius:'50%'}}></div>
+                            </div>
+                            <span className="text-sm">Красная точка — создан не сегодня</span>
                         </div>
                         <div className="flex items-center gap-2">
                             <img src={imgDelivered} style={{width:20,height:20}} alt="" />

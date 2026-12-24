@@ -59,6 +59,7 @@ pushNotificationClient.js # Пуши для клиентов
 | `ApiPayController` | Интеграция ApiPay |
 | `PartnerController` | Авторизация приложения партнёров (tibetskaya_partner) |
 | `PartnerManagementController` | CRM-страница «Партнёры»: список с аналитикой, блокировка, заявки на вывод (только суперадмин) |
+| `DispatchPlanController` | ИИ-диспетчер (Mac mini): выдача заказов и курьеров, приём плана, просмотр плана. Заказы не назначает |
 | `DeliveryPartnerController` / `DeliveryPartnerAdminController` | Кабинет партнёра по доставке (заказы его курьеров) / управление партнёрами и привязка курьеров (суперадмин) |
 
 ## Модели (Mongoose)
@@ -142,6 +143,7 @@ PORT=               # Порт сервера
 ## Важно
 
 - Заблокированные франчайзи (`User.role: "admin"`, `status` ≠ `"active"`) скрыты во всех списках CRM — `utils/franchiseeFilter.js` (`/getAllFranchisee`, `/searchFrinchisee`, `/getAllFranchiseeforChangeClientFranchisee`, аналитика по франчайзи, сводка цеха, отчёт по бутылям). Только «Управление франчайзи» может показать их (`includeBlocked`), чтобы разблокировать.
+- ИИ-диспетчер (пробный режим, только просмотр): по команде «распредели заказы» Codex на Mac mini (инструкция — `dispatch-agent/AGENTS.md`) берёт `GET /dispatchAgent/snapshot` и присылает `POST /dispatchAgent/plan` с заголовком `x-api-key` (`DISPATCH_AGENT_API_KEY` в `.env`). План хранится 30 дней (`DispatchPlan`), проверка — `utils/dispatchPlan.js`. Имена, телефоны и адреса агенту не отдаём (`utils/dispatchSnapshot.js`). Страница `/aggregatorAction2` — только суперадмин; ссылок на неё в CRM намеренно нет, не добавлять.
 - `PaymentSession.js` — управление сессиями оплаты
 - `updateOrderCoordinates.js` — обновление координат заказов
 - `cleanup_duplicates.js` — очистка дубликатов
@@ -353,6 +355,29 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - `address.street/house/apartment` есть только у заказов с изменённым адресом; у остальных форма берёт части из такого же адреса клиента, иначе вся строка — в «улицу» (`client/src/utils/orderAddress.js`). При смене улицы/дома форма сбрасывает координаты и ставит поисковую ссылку 2ГИС, если их не вводили вручную.
 - Доставленный/отменённый заказ не меняется (409, проверка атомарная в `findOneAndUpdate`). Если заказ у курьера-агрегатора — меняются и копии у него: `CourierAggregator.order` и `orders[]` (`clientAddress`, `clientAddressLink`, `clientPoints`) — приложение курьера увидит новый адрес при следующей загрузке данных.
 - Тесты: `npm run test:partner` (`utils/__tests__/orderAddress.test.js`).
+
+## Завершение заказа только у адреса (`utils/courierAtOrder.js`)
+
+- `completeOrderCourierAggregator` сравнивает `location {lat, lon, accuracy}` из приложения курьера с `Order.address.point`: дальше `ORDER_COMPLETION_RADIUS_M` (150 м) — отказ `{success: false, code, message, distance}` со статусом 200 (при 4xx старые версии не показывают `message`). Коды: `TOO_FAR_FROM_ORDER`, `LOCATION_REQUIRED` (`location: null`), `LOCATION_INACCURATE` (погрешность больше радиуса), `APP_UPDATE_REQUIRED`.
+- Не проверяется: заказ без координат, повторный запрос по уже доставленному заказу, смена статуса оператором в CRM. Старые версии приложения (поля `location` нет) пропускаются, пока в env не задано `COURIER_LOCATION_REQUIRED=true` — включить, когда все курьеры обновятся.
+- Неверные координаты заказа исправляются на странице заказа — действует сразу, проверка читает заказ из базы.
+
+## Доступ к запросам (`utils/crmAccess.js`)
+
+- Запрос CRM обязан иметь проверку в `index.js`: `crmUser` (суперадмин, франчайзи), `crmStaff` (+ курьеры и цех, которые входят в CRM), `crmOrOwnCourier` / `crmOrAnyCourier` (+ приложение курьера), `crmOrOwnAquaMarket` / `crmOrAnyAquaMarket` (+ кабинет аквамаркета) или `checkAuth, requireSuperAdmin`. Один `checkAuth` пропускает и клиента с токеном приложения.
+- Приложению курьера отказ отдаётся со статусом 200 и `success: false` — иначе с истёкшим токеном нельзя выйти из аккаунта.
+- Открытые запросы перечислены в `utils/__tests__/crmAccess.test.js` (`OPEN_ROUTES`); новый запрос без проверки роняет тест. Запросы клиентского приложения с `clientId` в теле пока открыты.
+- `/static` отдаёт только `addressImages` и `accessoriesImages`, а не всю папку проекта.
+
+## Версия приложения курьера
+
+- `CourierAggregator.appVersion` пишет само приложение с главного экрана (`courier/app/main.tsx`, `/updateCourierAggregatorData`, поле `appVersion`), если в CRM другая. Пусто — установлена версия, которая её ещё не присылает. Видно в списке курьеров-агрегаторов и на странице курьера.
+
+## Оценки курьера в CRM (`CourierReviewController`, `utils/courierReviews.js`)
+
+- Страница курьера → «Оценки клиентов» (`client/src/Components/CourierReviews.js`, только суперадмин) → `POST /getCourierReviewsAdmin {courierId, page?}` → `{reviews, hasMore}`, по 30, новые сверху. У курьера оценки не дублируются: берутся из `Order` (`clientReview`, `clientReviewComment`, `client`) по индексу `{ courierAggregator: 1, "date.d": -1 }`, миграция не нужна. Курьеру эти данные не отдавать (см. `getCourierAggregatorRating`).
+- До декабря 2026 `clientAddPassword` (пароль клиента в CRM) ставил всем заказам клиента 5 и «Быстрая доставка»; это убрано, оставшиеся в базе такие оценки помечаются `isAuto`.
+- Тесты: `npm run test:partner` (`Controllers/__tests__/courierReviewController.test.js`).
 
 ## Kaspi (ApiPay): пополнение баланса из приложения (`ApiPayController`)
 

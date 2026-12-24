@@ -59,6 +59,7 @@ import TransferOrders from "./Pages/TransferOrders";
 import SuperAdminAggregator from "./Pages/SuperAdmin/SuperAdminAggregator";
 import CourierAggregatorPage from "./Pages/CourierAggregatorPage";
 import SuperAdminAggregatorAction from "./Pages/SuperAdmin/SuperAdminAggregatorAction";
+import SuperAdminAggregatorAction2 from "./Pages/SuperAdmin/SuperAdminAggregatorAction2";
 import SuperAdminCancelledOrders from "./Pages/SuperAdmin/SuperAdminCancelledOrders";
 import SupportChat from "./Pages/SupportChat";
 import Support from "./Pages/Support";
@@ -156,6 +157,8 @@ export const router = createBrowserRouter([
     { path: "/aggregator", element: <SuperAdminAggregator /> },
     { path: "/courierAggregatorPage/:id", element: <CourierAggregatorPage /> },
     { path: "/aggregatorAction", element: <SuperAdminAggregatorAction /> },
+    // Без ссылок из CRM: план ИИ-диспетчера открывают только по прямому адресу
+    { path: "/aggregatorAction2", element: <SuperAdminAggregatorAction2 /> },
     { path: "/superAdminCancelledOrders", element: <SuperAdminCancelledOrders /> },
     { path: "/superAdminFaq", element: <SuperAdminFaq /> },
     { path: "/superAdminNotifications", element: <SuperAdminNotifications /> },

@@ -29,6 +29,7 @@ export default function Login() {
             }
         )
             .then(({ data }) => {
+                localStorage.removeItem("aquaMarketData"); // в этом браузере мог быть вход аквамаркета
                 auth.login(data.token);
                 setErrorText(false);
                 const { role } = data;

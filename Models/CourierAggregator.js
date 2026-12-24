@@ -38,6 +38,13 @@ const CourierAggregatorSchema = new mongoose.Schema(
             type: String,
             default: ""
         },
+        /** Версия приложения «Курьер» (пишет само приложение при запуске); "" — старая версия, которая её не присылает */
+        appVersion: {
+            type: String,
+            default: "",
+            trim: true,
+            maxlength: 20
+        },
         onTheLine: {
             type: Boolean,
             default: false

@@ -18,3 +18,4 @@ venv/
 
 # WhatsApp Web.js (сессия после сканирования QR)
 .wwebjs_auth/
+dispatch-agent

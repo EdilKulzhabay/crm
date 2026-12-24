@@ -16,9 +16,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response && error.response.status === 403) {
+        const isAquaMarket = localStorage.getItem("aquaMarketData") !== null;
+        // /getMe не знает аквамаркеты и всегда отвечает им 403 — это не повод выходить из кабинета
+        const isExpectedDenial = isAquaMarket && error.config?.url === "/getMe";
+        if (error.response?.status === 403 && !isExpectedDenial) {
             localStorage.removeItem("token");
-            window.location.href = "/login"; // Перенаправление на страницу логина
+            // Кабинет аквамаркета входит на своей странице; без очистки aquaMarketData она вернула бы обратно по кругу
+            localStorage.removeItem("aquaMarketData");
+            window.location.href = isAquaMarket ? "/aquaMarketLogin" : "/login";
         }
         return Promise.reject(error);
     }
