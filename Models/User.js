@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { hideSecrets } from "../utils/hideSecrets.js";
 
 const UserSchema = new mongoose.Schema(
     {
@@ -81,5 +82,7 @@ const UserSchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+UserSchema.plugin(hideSecrets);
 
 export default mongoose.model("User", UserSchema);

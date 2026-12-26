@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { hideSecrets } from "../utils/hideSecrets.js";
 
 const CourierAggregatorSchema = new mongoose.Schema(
     {
@@ -453,5 +454,7 @@ CourierAggregatorSchema.index({ deliveryPartner: 1 });
 // Сколько бутылей франчайзи у курьеров
 CourierAggregatorSchema.index({ "bottleQueue.franchiseeId": 1 });
 CourierAggregatorSchema.index({ "emptyQueue.franchiseeId": 1 });
+
+CourierAggregatorSchema.plugin(hideSecrets);
 
 export default mongoose.model("CourierAggregator", CourierAggregatorSchema)

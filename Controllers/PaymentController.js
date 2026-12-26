@@ -269,7 +269,9 @@ export const payplusCallback = async (req, res) => {
  */
 export const getWidgetConfig = async (req, res) => {
     try {
-        const { userId, amount, email, phone } = req.body;
+        // Клиент — из токена: ответ содержит его почту и телефон
+        const userId = req.userId;
+        const { amount, email, phone } = req.body;
         console.log("[Payplus] getWidgetConfig REQUEST:", { userId, amount });
 
         if (!PAYPLUS_MERCHANT || !PAYPLUS_SECRET) {

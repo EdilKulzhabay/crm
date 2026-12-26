@@ -322,9 +322,9 @@ export const deleteClient = async (req, res) => {
 
 export const deleteClientAdmin = async (req, res) => {
     try {
-        const { id } = req.body;
+        const client = await loadAccessibleClient(req, req.body.id, "_id");
 
-        const delRes = await Client.findByIdAndDelete(id)
+        const delRes = await Client.findByIdAndDelete(client._id)
 
         if (!delRes) {
             return res.json({
@@ -337,6 +337,10 @@ export const deleteClientAdmin = async (req, res) => {
             success: true,
         });
     } catch (error) {
+        if (error instanceof ClientAccessError) {
+            // Не 403: на него CRM (client/src/api.js) выводит из аккаунта
+            return res.status(404).json({ success: false, message: "Клиент не найден" });
+        }
         console.log(error);
         res.status(500).json({
             message: "Что-то пошло не так",
@@ -744,6 +748,7 @@ export const getFranchiseeClientsWithRecentOrders = async (req, res) => {
         });
 
         const clients = await Client.find({ _id: { $in: clientIds } })
+            .select("-password -refreshToken -refreshSessions")
             .populate("franchisee", "fullName userName")
             .sort({ createdAt: -1 });
 
@@ -912,29 +917,6 @@ export const checkClientsCoincidences = async (req, res) => {
     } catch (error) {
         console.error("Ошибка при проверке совпадений клиентов:", error.message);
         res.status(500).json({ message: "Что-то пошло не так" });
-    }
-};
-
-export const clientAddPassword = async (req, res) => {
-    try {
-        const { clientId } = req.body;
-
-        const client = await loadAccessibleClient(req, clientId);
-        const salt = await bcrypt.genSalt(10);
-        const hash = await bcrypt.hash(req.body.password, salt);
-
-        client.password = hash
-        await client.save()
-
-        res.json({ success: true, message: "Данные успешно изменены" });
-    } catch (error) {
-        if (error instanceof ClientAccessError) {
-            return res.status(error.status).json({ success: false, message: error.message });
-        }
-        console.log(error);
-        res.status(500).json({
-            message: "Что-то пошло не так",
-        });
     }
 };
 

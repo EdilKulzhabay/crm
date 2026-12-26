@@ -148,8 +148,8 @@ export const deleteUser = async (req, res) => {
 
         const user = await User.findById(id);
 
-        if (user.role !== "superAdmin") {
-            res.json({
+        if (user?.role !== "superAdmin") {
+            return res.status(403).json({
                 success: false,
                 message: "Не достаточно прав",
             });

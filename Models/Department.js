@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { hideSecrets } from "../utils/hideSecrets.js";
 
 const DepartmentSchema = new mongoose.Schema(
     {
@@ -26,5 +27,7 @@ const DepartmentSchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+DepartmentSchema.plugin(hideSecrets);
 
 export default mongoose.model("Department", DepartmentSchema);

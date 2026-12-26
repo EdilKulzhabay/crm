@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { hideSecrets } from "../utils/hideSecrets.js";
 
 /** Клиенты Тибетской (приложение, CRM) — значение Client.sourceCompany по умолчанию */
 export const OWN_CLIENT_SOURCE = "tibetskaya";
@@ -434,5 +435,7 @@ ClientSchema.index(
     { sourceCompany: 1, sourceExternalId: 1 },
     { unique: true, partialFilterExpression: { sourceExternalId: { $type: "string" } } }
 );
+
+ClientSchema.plugin(hideSecrets);
 
 export default mongoose.model("Client", ClientSchema);

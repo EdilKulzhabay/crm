@@ -18,6 +18,7 @@ import {
 import { createForteWidgetConfig, forteReturn, saveForteDiagnostics } from "./Controllers/ForteController.js";
 import checkAuth from "./utils/checkAuth.js";
 import checkRole from "./utils/checkRole.js";
+import { clientApp } from "./utils/clientAppAuth.js";
 
 const router = Router();
 
@@ -27,7 +28,7 @@ router.get("/health", (req, res) => res.json({ ok: true, service: "payplus" }));
 router.post("/create", createPayment);
 router.post("/payplus-callback", payplusCallback);
 router.get("/payplus-callback", payplusCallback);
-router.post("/widget-config", getWidgetConfig);
+router.post("/widget-config", clientApp, getWidgetConfig);
 router.get("/widget-page", getWidgetPage);
 router.get("/session-status", getPaymentSessionStatus);
 router.get("/success", paymentSuccessPage);

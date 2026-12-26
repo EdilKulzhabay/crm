@@ -319,6 +319,15 @@ WebRTC P2P, сигналинг через Socket.io namespace `/calls`, TURN —
 - Страница `/superAdminClientAuthStats` → `POST /getClientAuthEventsAdmin {startDate, endDate, type?: all|register|login, page?}`: итоги за период, список по 100 с кнопкой «Перейти» на `/ClientPage/:id`. Период — дни Алматы, до 366 дней.
 - Тесты: `npm run test:partner` (`utils/__tests__/clientActivityReports.test.js`).
 
+## Доступ клиентского приложения
+
+- Клиент — только из токена: `utils/clientAppAuth.js`. `clientApp` заменяет `clientId` в теле на клиента из токена, `ownOrder` проверяет, что `orderId` принадлежит ему. Новый запрос приложения — через них или `checkAuth` + `checkRole(["client"])`.
+- `clientApp` принимает и просроченный токен (до 180 дней, подпись проверяется): версии приложения до 30.11.2026 не умеют обновлять сессию. Для оплаты сохранённой картой — строгий `checkAuth`. `/saveFcmToken`, `/removeFcmToken` пока пускают и без токена (`clientAppIfToken`): старые версии его не шлют.
+- Клиент меняет в профиле только поля из `utils/clientSelfUpdate.js`, курьер о себе — из `utils/courierSelfUpdate.js`. Новое поле в приложении — добавить туда.
+- Вход клиента только по коду (`utils/phoneOtpStore.js`: 5 минут, 5 попыток на код, 10 ошибок в час на номер). Запросы по паролю отвечают 410.
+- Отмена клиентом — `utils/cancelClientOrder.js`, возврат ровно один раз. `res.json(документ)` не отдаёт хэши паролей и сессий (`utils/hideSecrets.js`), но на `.lean()` это не действует.
+- Тесты: `npm run test:partner` (`clientAppAuth.test.js`, `crmAccess.test.js`).
+
 ## Оплата картой через ForteBank e-Commerce (тест, PayPlus остаётся основным)
 
 - Кнопка «Оплата через Forte» в клиентском приложении (`TopUpMethod: 'forte'` — шторка способов `TopUpSheets.tsx` и «Проверить заказ» `CheckoutSheet.tsx`) открывает тот же `PaymentWebView` с `provider="forte"`. «Банковская карта» по-прежнему PayPlus.

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { hideSecrets } from "../utils/hideSecrets.js";
 
 const CourierSchema = new mongoose.Schema(
     {
@@ -55,5 +56,7 @@ const CourierSchema = new mongoose.Schema(
         timestamps: true,
     }
 );
+
+CourierSchema.plugin(hideSecrets);
 
 export default mongoose.model("Courier", CourierSchema);

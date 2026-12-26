@@ -21,6 +21,9 @@ import {
     normalizePhoneForWhatsApp,
 } from "../whatsApp/sendRegistrationOtp.js";
 import { sendOtpCode } from "../utils/sendOtpCode.js";
+import { createPhoneOtpStore, OTP_VERIFY_RESULT } from "../utils/phoneOtpStore.js";
+import { cancelClientOrder } from "../utils/cancelClientOrder.js";
+import { isClientSelfField, isValidSelfValue } from "../utils/clientSelfUpdate.js";
 import { findClientByAnyPhone } from "../utils/clientPhones.js";
 import { isValidAuthPhone } from "../whatsApp/normalizePhone.js";
 import Partner, { partnerRates } from "../Models/Partner.js";
@@ -87,40 +90,40 @@ const transporter = nodemailer.createTransport({
     },
 });
 
-const generateCode = () => {
-    const characters = "0123456789";
-    let randomPart = "";
+/** Коды входа и регистрации: срок действия, лимит попыток и отправок — utils/phoneOtpStore.js */
+const otpStore = createPhoneOtpStore();
+const OTP_PURPOSE = Object.freeze({ REGISTER: "client-register", LOGIN: "client-login" });
 
-    for (let i = 0; i < 6; i++) {
-        randomPart += characters.charAt(
-            Math.floor(Math.random() * characters.length)
-        );
+const OTP_SEND_DENIED_MESSAGES = Object.freeze({
+    locked: (seconds) => `Слишком много неверных попыток. Попробуйте через ${Math.ceil(seconds / 60)} мин.`,
+    cooldown: (seconds) => `Повторная отправка возможна через ${seconds} секунд`,
+    in_progress: () => "Отправка уже в процессе, пожалуйста подождите",
+});
+
+const OTP_VERIFY_MESSAGES = Object.freeze({
+    [OTP_VERIFY_RESULT.INVALID]: "Неверный код",
+    [OTP_VERIFY_RESULT.MISSING]: "Неверный код",
+    [OTP_VERIFY_RESULT.EXPIRED]: "Срок действия кода истёк. Запросите новый код",
+    [OTP_VERIFY_RESULT.TOO_MANY_ATTEMPTS]: "Слишком много неверных попыток. Запросите новый код позже",
+});
+
+/** @returns {string | null} причина отказа в отправке */
+function otpSendDenial(purpose, phoneNorm) {
+    const denied = otpStore.checkSendAllowed(purpose, phoneNorm);
+    return denied ? OTP_SEND_DENIED_MESSAGES[denied.reason](denied.retryAfterSec) : null;
+}
+
+/** Создаёт код и отправляет его в WhatsApp; недоставленный код сразу аннулируется */
+async function deliverOtp(purpose, phone, phoneNorm) {
+    const code = otpStore.issue(purpose, phoneNorm);
+    let delivered = false;
+    try {
+        const { ok, error } = await sendOtpCode(phone, code, purpose);
+        delivered = Boolean(ok);
+        return { ok: delivered, error };
+    } finally {
+        otpStore.finishSend(purpose, phoneNorm, { delivered });
     }
-
-    return randomPart;
-};
-
-const codes = {};
-const lastSentTime = {}; // Отслеживание времени последней отправки
-const sendingInProgress = new Set(); // Отслеживание отправок в процессе
-
-/**
- * Телефоны, для которых codeConfirm только что подтвердил OTP-код.
- * clientRegister обязан свериться с этим списком — иначе регистрацию можно
- * пройти, вообще не подтверждая код (codeConfirm и clientRegister раньше не
- * были никак связаны между собой).
- */
-const verifiedPhones = {};
-const PHONE_VERIFICATION_TTL_MS = 15 * 60 * 1000; // 15 минут на завершение регистрации после подтверждения кода
-
-function isPhoneRecentlyVerified(phoneNorm) {
-    const verifiedAt = verifiedPhones[phoneNorm];
-    if (!verifiedAt) return false;
-    if (Date.now() - verifiedAt > PHONE_VERIFICATION_TTL_MS) {
-        delete verifiedPhones[phoneNorm];
-        return false;
-    }
-    return true;
 }
 
 /** Ищет клиента по основному или дополнительному номеру (код входа уходит на введённый номер) */
@@ -162,41 +165,16 @@ export const sendMail = async (req, res) => {
         });
     }
 
-    const now = Date.now();
-    const lastSent = lastSentTime[phoneNorm];
-    const COOLDOWN_PERIOD = 60000;
-
-    if (lastSent && now - lastSent < COOLDOWN_PERIOD) {
-        const remainingTime = Math.ceil(
-            (COOLDOWN_PERIOD - (now - lastSent)) / 1000
-        );
-        console.log(
-            `[Reg OTP] sendMail: отклонено — cooldown ${remainingTime}s, phone=${pm}`
-        );
-        return res.status(429).json({
-            success: false,
-            message: `Повторная отправка возможна через ${remainingTime} секунд`,
-        });
+    const denial = otpSendDenial(OTP_PURPOSE.REGISTER, phoneNorm);
+    if (denial) {
+        console.log(`[Reg OTP] sendMail: отклонено — ${denial}, phone=${pm}`);
+        return res.status(429).json({ success: false, message: denial });
     }
-
-    if (sendingInProgress.has(phoneNorm)) {
-        console.log(
-            `[Reg OTP] sendMail: отклонено — отправка уже в процессе, phone=${pm}`
-        );
-        return res.status(429).json({
-            success: false,
-            message: "Отправка уже в процессе, пожалуйста подождите",
-        });
-    }
-
-    sendingInProgress.add(phoneNorm);
-    console.log(`[Reg OTP] sendMail: блокировка отправки взята, phone=${pm}`);
 
     try {
         if (normalizedMail) {
             const candidateMail = await Client.findOne({ mail: normalizedMail });
             if (candidateMail) {
-                sendingInProgress.delete(phoneNorm);
                 console.log(
                     `[Reg OTP] sendMail: отклонено — почта уже занята, phone=${pm}, mail=${em}`
                 );
@@ -208,7 +186,6 @@ export const sendMail = async (req, res) => {
 
         const phoneTaken = Boolean(await findClientByAnyPhone(Client, phoneNorm));
         if (phoneTaken) {
-            sendingInProgress.delete(phoneNorm);
             console.log(
                 `[Reg OTP] sendMail: отклонено — телефон уже занят, phone=${pm}`
             );
@@ -217,18 +194,10 @@ export const sendMail = async (req, res) => {
             });
         }
 
-        const confirmCode = generateCode();
-
-        codes[phoneNorm] = confirmCode;
-        lastSentTime[phoneNorm] = now;
-
         console.log(`[Reg OTP] sendMail: отправка кода в WhatsApp, phone=${pm}`);
-        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-register");
+        const { ok, error: sendError } = await deliverOtp(OTP_PURPOSE.REGISTER, phone, phoneNorm);
 
         if (!ok) {
-            sendingInProgress.delete(phoneNorm);
-            delete codes[phoneNorm];
-            delete lastSentTime[phoneNorm];
             console.error(`[Reg OTP] sendMail: ошибка отправки WhatsApp, phone=${pm}:`, sendError);
             return res.status(500).json({
                 success: false,
@@ -236,7 +205,6 @@ export const sendMail = async (req, res) => {
             });
         }
 
-        sendingInProgress.delete(phoneNorm);
         console.log(`[Reg OTP] sendMail: код отправлен, phone=${pm}, mail=${em}`);
 
         return res.status(200).json({
@@ -244,9 +212,6 @@ export const sendMail = async (req, res) => {
             message: "Код отправлен в WhatsApp",
         });
     } catch (error) {
-        sendingInProgress.delete(phoneNorm);
-        delete codes[phoneNorm];
-        delete lastSentTime[phoneNorm];
         console.error(
             `[Reg OTP] sendMail: ошибка, phone=${pm}:`,
             error?.message || error
@@ -261,364 +226,9 @@ export const sendMail = async (req, res) => {
     }
 };
 
-/** Восстановление пароля по телефону — код уходит клиенту в WhatsApp (utils/sendOtpCode.js). */
-async function sendForgotPasswordCodeByPhone(req, res, phone) {
-    const phoneNorm = normalizePhoneForWhatsApp(phone);
-    const pm = maskPhoneForLog(phoneNorm || phone);
-
-    if (!isValidAuthPhone(phoneNorm)) {
-        return res.status(400).json({
-            success: false,
-            message: "Некорректный номер телефона",
-        });
-    }
-
-    const now = Date.now();
-    const lastSent = lastSentTime[phoneNorm];
-    const COOLDOWN_PERIOD = 60000;
-    if (lastSent && now - lastSent < COOLDOWN_PERIOD) {
-        const remainingTime = Math.ceil((COOLDOWN_PERIOD - (now - lastSent)) / 1000);
-        return res.status(429).json({
-            success: false,
-            message: `Повторная отправка возможна через ${remainingTime} секунд`,
-        });
-    }
-
-    if (sendingInProgress.has(phoneNorm)) {
-        return res.status(429).json({
-            success: false,
-            message: "Отправка уже в процессе, пожалуйста подождите",
-        });
-    }
-
-    sendingInProgress.add(phoneNorm);
-
-    try {
-        const candidate = await findClientByPhone(phone);
-        if (!candidate) {
-            sendingInProgress.delete(phoneNorm);
-            return res.status(409).json({
-                success: false,
-                message: "Пользователь с таким номером телефона не найден",
-            });
-        }
-
-        const confirmCode = generateCode();
-        codes[phoneNorm] = confirmCode;
-        lastSentTime[phoneNorm] = now;
-
-        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-password-reset");
-        sendingInProgress.delete(phoneNorm);
-
-        if (!ok) {
-            delete codes[phoneNorm];
-            delete lastSentTime[phoneNorm];
-            console.error(
-                `[ForgotPwd] sendForgotPasswordCodeByPhone: ошибка WhatsApp, phone=${pm}:`,
-                sendError
-            );
-            return res.status(500).json({
-                success: false,
-                message: "Не удалось отправить код в WhatsApp. Попробуйте позже.",
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            message: "Код отправлен в WhatsApp",
-        });
-    } catch (error) {
-        sendingInProgress.delete(phoneNorm);
-        delete codes[phoneNorm];
-        delete lastSentTime[phoneNorm];
-        console.error(
-            `[ForgotPwd] sendForgotPasswordCodeByPhone: ошибка, phone=${pm}:`,
-            error?.message || error
-        );
-        return res.status(500).json({
-            success: false,
-            message: "Внутренняя ошибка сервера",
-        });
-    }
-}
-
-export const sendMailForgotPassword = async (req, res) => {
-    const { mail, phone } = req.body;
-
-    if (phone) {
-        return sendForgotPasswordCodeByPhone(req, res, phone);
-    }
-
-    // Валидация email
-    if (!mail || !mail.includes('@')) {
-        return res.status(400).json({
-            success: false,
-            message: "Некорректный email адрес"
-        });
-    }
-
-    const normalizedMail = mail.toLowerCase();
-
-    // Проверка на повторную отправку (защита от спама)
-    const now = Date.now();
-    const lastSent = lastSentTime[normalizedMail];
-    const COOLDOWN_PERIOD = 60000; // 1 минута
-
-    if (lastSent && (now - lastSent) < COOLDOWN_PERIOD) {
-        const remainingTime = Math.ceil((COOLDOWN_PERIOD - (now - lastSent)) / 1000);
-        return res.status(429).json({
-            success: false,
-            message: `Повторная отправка возможна через ${remainingTime} секунд`
-        });
-    }
-
-    // Проверка на отправку в процессе
-    if (sendingInProgress.has(normalizedMail)) {
-        return res.status(429).json({
-            success: false,
-            message: "Отправка уже в процессе, пожалуйста подождите"
-        });
-    }
-
-    // Добавляем в процесс отправки
-    sendingInProgress.add(normalizedMail);
-
-    try {
-        const candidate = await Client.findOne({ mail: normalizedMail });
-
-        if (!candidate) {
-            sendingInProgress.delete(normalizedMail);
-            return res.status(409).json({
-                message: "Пользователь с такой почтой не существует",
-            });
-        }
-
-        const confirmCode = generateCode();
-
-        codes[normalizedMail] = confirmCode;
-        lastSentTime[normalizedMail] = now;
-
-        const mailOptions = {
-            from: "info@tibetskaya.kz",
-            to: normalizedMail,
-            subject: "Подтверждение электронной почты",
-            text: `Ваш код подтверждения: ${confirmCode}`,
-        };
-
-        transporter.sendMail(mailOptions, function (error, info) {
-            // Убираем из процесса отправки
-            sendingInProgress.delete(normalizedMail);
-            
-            if (error) {
-                console.log("Ошибка отправки email:", error);
-                // Удаляем сохраненный код при ошибке
-                delete codes[normalizedMail];
-                delete lastSentTime[normalizedMail];
-                
-                res.status(500).json({
-                    success: false,
-                    message: "Ошибка при отправке письма"
-                });
-            } else {
-                console.log("Email sent successfully:", info.response);
-                res.status(200).json({
-                    success: true,
-                    message: "Письмо успешно отправлено"
-                });
-            }
-        });
-
-    } catch (error) {
-        // Убираем из процесса отправки при ошибке
-        sendingInProgress.delete(normalizedMail);
-        console.log("Ошибка в sendMail:", error);
-        res.status(500).json({
-            success: false,
-            message: "Внутренняя ошибка сервера"
-        });
-    }
-}
-
-export const codeConfirmForgotPassword = async (req, res) => {
-    try {
-        const { mail, phone, code } = req.body;
-        console.log("codeConfirm req.body: ", req.body);
-
-        const key = phone ? normalizePhoneForWhatsApp(phone) : mail?.toLowerCase();
-
-        if (!key || !code) {
-            return res.status(400).json({
-                success: false,
-                message: "Необходимо указать телефон/email и код"
-            });
-        }
-
-        if (codes[key] === code) {
-            console.log("codeConfirm code is correct");
-            delete codes[key]; // Удаляем код после успешного подтверждения
-            delete lastSentTime[key]; // Удаляем время последней отправки
-            res.status(200).json({
-                success: true,
-                message: "Код успешно подтвержден"
-            });
-        } else {
-            console.log("codeConfirm code is incorrect");
-            res.status(400).json({
-                success: false,
-                message: "Неверный код"
-            });
-        }
-    } catch (error) {
-        console.log("Ошибка в codeConfirm:", error);
-        res.status(500).json({
-            success: false,
-            message: "Что-то пошло не так",
-        });
-    }
-}
-
-export const updateForgottenPassword = async (req, res) => {
-    try {
-        const { mail, phone, password } = req.body;
-        console.log("updateForgottenPassword req.body: ", req.body);
-
-        if (!password) {
-            return res.status(400).json({
-                success: false,
-                message: "Необходимо указать пароль"
-            });
-        }
-
-        const candidate = phone
-            ? await findClientByPhone(phone)
-            : await Client.findOne({ mail: mail?.toLowerCase() });
-
-        if (!candidate) {
-            return res.status(404).json({
-                success: false,
-                message: phone
-                    ? "Пользователь с таким номером телефона не существует"
-                    : "Пользователь с такой почтой не существует"
-            });
-        }
-        const salt = await bcrypt.genSalt(10);
-        const hash = await bcrypt.hash(password, salt);
-        await Client.findByIdAndUpdate(candidate._id, { password: hash });
-        res.status(200).json({
-            success: true,
-            message: "Пароль успешно обновлен"
-        });
-    } catch (error) {
-        console.log("Ошибка в updateForgottenPassword:", error);
-        res.status(500).json({
-            success: false,
-            message: "Что-то пошло не так",
-        });
-    }
-}
-
-export const sendMailRecovery = async (req, res) => {
-    const { mail } = req.body;
-
-    // Валидация email
-    if (!mail || !mail.includes('@')) {
-        return res.status(400).json({
-            success: false,
-            message: "Некорректный email адрес"
-        });
-    }
-
-    const normalizedMail = mail.toLowerCase();
-
-    // Проверка на повторную отправку (защита от спама)
-    const now = Date.now();
-    const lastSent = lastSentTime[normalizedMail];
-    const COOLDOWN_PERIOD = 60000; // 1 минута
-
-    if (lastSent && (now - lastSent) < COOLDOWN_PERIOD) {
-        const remainingTime = Math.ceil((COOLDOWN_PERIOD - (now - lastSent)) / 1000);
-        return res.status(429).json({
-            success: false,
-            message: `Повторная отправка возможна через ${remainingTime} секунд`
-        });
-    }
-
-    // Проверка на отправку в процессе
-    if (sendingInProgress.has(normalizedMail)) {
-        return res.status(429).json({
-            success: false,
-            message: "Отправка уже в процессе, пожалуйста подождите"
-        });
-    }
-
-    // Добавляем в процесс отправки
-    sendingInProgress.add(normalizedMail);
-
-    try {
-        // Проверка наличия кандидата
-        const candidate = await Client.findOne({ mail: normalizedMail });
-
-        if (!candidate) {
-            sendingInProgress.delete(normalizedMail);
-            return res.status(404).json({
-                success: false,
-                message: "Пользователь с такой почтой не существует",
-            });
-        }
-
-        // Генерация кода подтверждения
-        const confirmCode = generateCode();
-
-        // Сохранение кода подтверждения
-        codes[normalizedMail] = confirmCode;
-        lastSentTime[normalizedMail] = now;
-
-        const mailOptions = {
-            from: "info@tibetskaya.kz",
-            to: normalizedMail,
-            subject: "Восстановление пароля",
-            text: `Ваш код для восстановления пароля: ${confirmCode}`,
-        };
-
-        // Отправка письма
-        transporter.sendMail(mailOptions, function (error, info) {
-            // Убираем из процесса отправки
-            sendingInProgress.delete(normalizedMail);
-            
-            if (error) {
-                console.log("Ошибка отправки email восстановления:", error);
-                // Удаляем сохраненный код при ошибке
-                delete codes[normalizedMail];
-                delete lastSentTime[normalizedMail];
-                
-                res.status(500).json({
-                    success: false,
-                    message: "Ошибка при отправке письма"
-                });
-            } else {
-                console.log("Recovery email sent successfully:", info.response);
-                res.status(200).json({
-                    success: true,
-                    message: "Письмо успешно отправлено"
-                });
-            }
-        });
-
-    } catch (error) {
-        // Убираем из процесса отправки при ошибке
-        sendingInProgress.delete(normalizedMail);
-        console.log("Ошибка в sendMailRecovery:", error);
-        res.status(500).json({
-            success: false,
-            message: "Внутренняя ошибка сервера"
-        });
-    }
-};
-
 export const codeConfirm = async (req, res) => {
     try {
         const { phone, code } = req.body;
-        console.log("codeConfirm req.body: ", req.body);
 
         if (!phone || !code) {
             return res.status(400).json({
@@ -635,22 +245,15 @@ export const codeConfirm = async (req, res) => {
             });
         }
 
-        if (codes[phoneNorm] === code) {
-            console.log("codeConfirm code is correct");
-            delete codes[phoneNorm];
-            delete lastSentTime[phoneNorm];
-            verifiedPhones[phoneNorm] = Date.now();
-            res.status(200).json({
-                success: true,
-                message: "Код успешно подтвержден",
-            });
-        } else {
-            console.log("codeConfirm code is incorrect");
-            res.status(400).json({
-                success: false,
-                message: "Неверный код",
-            });
+        const result = otpStore.verify(OTP_PURPOSE.REGISTER, phoneNorm, code);
+        if (result !== OTP_VERIFY_RESULT.OK) {
+            return res.status(400).json({ success: false, message: OTP_VERIFY_MESSAGES[result] });
         }
+        otpStore.markVerified(OTP_PURPOSE.REGISTER, phoneNorm);
+        res.status(200).json({
+            success: true,
+            message: "Код успешно подтвержден",
+        });
     } catch (error) {
         console.log("Ошибка в codeConfirm:", error);
         res.status(500).json({
@@ -738,7 +341,7 @@ export const clientRegister = async (req, res) => {
             });
         }
 
-        if (!isPhoneRecentlyVerified(phoneNorm)) {
+        if (!otpStore.isVerified(OTP_PURPOSE.REGISTER, phoneNorm)) {
             return res.status(400).json({
                 success: false,
                 message: "Телефон не подтверждён кодом из WhatsApp. Запросите код заново.",
@@ -831,7 +434,7 @@ export const clientRegister = async (req, res) => {
         });
 
         const client = await doc.save();
-        delete verifiedPhones[phoneNorm];
+        otpStore.clearVerified(OTP_PURPOSE.REGISTER, phoneNorm);
 
         if (referredByPartnerId) {
             // Клиент уже создан: сбой начисления партнёру не должен ломать регистрацию — логируем для сверки
@@ -929,63 +532,15 @@ async function buildClientLoginResponse(candidate) {
     return { accessToken, refreshToken, clientData };
 }
 
-export const clientLogin = async (req, res) => {
-    try {
-        const { mail, phone } = req.body;
-
-        console.log("clientLogin req.body: ", req.body);
-
-        const candidate = phone
-            ? await findClientByPhone(phone)
-            : await Client.findOne({ mail: mail?.toLowerCase() });
-
-        if (!candidate) {
-            console.log("clientLogin candidate is not found");
-            return res.status(404).json({
-                success: false,
-                message: "Неверный логин или пароль",
-            });
-        }
-
-        const isValidPass = await bcrypt.compare(
-            req.body.password,
-            candidate.password
-        );
-
-        if (!isValidPass) {
-            console.log("clientLogin isValidPass is false");
-            return res.status(404).json({
-                success: false,
-                message: "Неверный логин или пароль",
-            });
-        }
-
-        if (candidate.status !== "active") {
-            console.log("clientLogin candidate.status is not active");
-            return res.status(404).json({
-                success: false,
-                message: "Ваш аккаунт заблокироан, свяжитесь с вашим франчайзи",
-            });
-        }
-
-        const { accessToken, refreshToken, clientData } = await buildClientLoginResponse(candidate);
-        await recordClientAuthEvent({
-            clientId: candidate._id,
-            type: "login",
-            method: "password",
-            phone: phone ? normalizePhoneForWhatsApp(phone) || String(phone) : null,
-            mail: phone ? null : mail?.toLowerCase(),
-        });
-
-        res.json({ success: true, accessToken, refreshToken, clientData });
-    } catch (error) {
-        console.log(error);
-        res.status(500).json({
-            success: false,
-            message: "Не удалось авторизоваться",
-        });
-    }
-};
+/**
+ * Вход клиента — только по коду из WhatsApp. Старые версии приложения ещё могут прислать
+ * запросы входа и восстановления по паролю: отвечаем понятным отказом.
+ */
+export const clientPasswordDisabled = (req, res) =>
+    res.status(410).json({
+        success: false,
+        message: "Вход по паролю отключён. Обновите приложение и войдите по коду из WhatsApp.",
+    });
 
 /** Отправка OTP-кода в WhatsApp для входа по номеру телефона (без пароля). */
 export const sendLoginOtp = async (req, res) => {
@@ -1008,31 +563,14 @@ export const sendLoginOtp = async (req, res) => {
         });
     }
 
-    const now = Date.now();
-    const lastSent = lastSentTime[phoneNorm];
-    const COOLDOWN_PERIOD = 60000;
-
-    if (lastSent && now - lastSent < COOLDOWN_PERIOD) {
-        const remainingTime = Math.ceil((COOLDOWN_PERIOD - (now - lastSent)) / 1000);
-        return res.status(429).json({
-            success: false,
-            message: `Повторная отправка возможна через ${remainingTime} секунд`,
-        });
+    const denial = otpSendDenial(OTP_PURPOSE.LOGIN, phoneNorm);
+    if (denial) {
+        return res.status(429).json({ success: false, message: denial });
     }
-
-    if (sendingInProgress.has(phoneNorm)) {
-        return res.status(429).json({
-            success: false,
-            message: "Отправка уже в процессе, пожалуйста подождите",
-        });
-    }
-
-    sendingInProgress.add(phoneNorm);
 
     try {
         const candidate = await findClientByPhone(phone);
         if (!candidate) {
-            sendingInProgress.delete(phoneNorm);
             console.log(`[Login OTP] sendLoginOtp: отклонено — телефон не найден, phone=${pm}`);
             return res.status(404).json({
                 success: false,
@@ -1040,16 +578,9 @@ export const sendLoginOtp = async (req, res) => {
             });
         }
 
-        const confirmCode = generateCode();
-        codes[phoneNorm] = confirmCode;
-        lastSentTime[phoneNorm] = now;
-
-        const { ok, error: sendError } = await sendOtpCode(phone, confirmCode, "client-login");
-        sendingInProgress.delete(phoneNorm);
+        const { ok, error: sendError } = await deliverOtp(OTP_PURPOSE.LOGIN, phone, phoneNorm);
 
         if (!ok) {
-            delete codes[phoneNorm];
-            delete lastSentTime[phoneNorm];
             console.error(`[Login OTP] sendLoginOtp: ошибка WhatsApp, phone=${pm}:`, sendError);
             return res.status(500).json({
                 success: false,
@@ -1063,9 +594,6 @@ export const sendLoginOtp = async (req, res) => {
             message: "Код отправлен в WhatsApp",
         });
     } catch (error) {
-        sendingInProgress.delete(phoneNorm);
-        delete codes[phoneNorm];
-        delete lastSentTime[phoneNorm];
         console.error(`[Login OTP] sendLoginOtp: ошибка, phone=${pm}:`, error?.message || error);
         return res.status(500).json({
             success: false,
@@ -1094,15 +622,10 @@ export const clientLoginOtp = async (req, res) => {
             });
         }
 
-        if (codes[phoneNorm] !== code) {
-            return res.status(400).json({
-                success: false,
-                message: "Неверный код",
-            });
+        const result = otpStore.verify(OTP_PURPOSE.LOGIN, phoneNorm, code);
+        if (result !== OTP_VERIFY_RESULT.OK) {
+            return res.status(400).json({ success: false, message: OTP_VERIFY_MESSAGES[result] });
         }
-
-        delete codes[phoneNorm];
-        delete lastSentTime[phoneNorm];
 
         const candidate = await findClientByPhone(phone);
         if (!candidate) {
@@ -1250,7 +773,11 @@ export const generateInvoicePdfMobile = async (req, res) => {
 export const updateClientDataMobile = async (req, res) => {
     try {
         const { clientId, field, value } = req.body;
-        console.log("updateClientDataMobile req.body: ", req.body);
+
+        if (!isClientSelfField(field) || !isValidSelfValue(field, value)) {
+            console.warn("[updateClientDataMobile] поле отклонено:", { clientId, field: String(field) });
+            return res.status(400).json({ success: false, message: "Это поле нельзя изменить" });
+        }
 
         const client = await Client.findById(clientId);
         if (!client) {
@@ -1259,15 +786,18 @@ export const updateClientDataMobile = async (req, res) => {
                 .json({ success: false, message: "Клиент не найден" });
         }
 
-        // Пароль всегда хранится как bcrypt-хэш (см. updateForgottenPassword) — этот
-        // эндпоинт универсальный (field/value для любого поля), поэтому для password
-        // нужно явно хэшировать, иначе clientLogin (bcrypt.compare) больше не сможет
-        // сверить пароль и клиент не сможет войти после смены через "Изменить данные".
-        let updateValue = value;
-        if (field === "password") {
-            const salt = await bcrypt.genSalt(10);
-            updateValue = await bcrypt.hash(value, salt);
+        // По номеру клиент входит в приложение: он должен быть рабочим и не занятым другим клиентом
+        if (field === "phone") {
+            const phoneNorm = normalizePhoneForWhatsApp(value);
+            if (!isValidAuthPhone(phoneNorm)) {
+                return res.status(400).json({ success: false, message: "Некорректный номер телефона" });
+            }
+            if (await findClientByAnyPhone(Client, phoneNorm, { excludeClientId: client._id })) {
+                return res.status(409).json({ success: false, message: "Этот номер уже привязан к другому клиенту" });
+            }
         }
+
+        let updateValue = value;
 
         // Клиент через приложение сохраняет весь массив addresses целиком (редактирование
         // одного адреса), но не трогает point — старые координаты остаются привязанными
@@ -1488,8 +1018,6 @@ export const testNotification = async (req, res) => {
 export const updateClientAddress = async (req, res) => {
     try {
         const { clientId, _id, name, street, house, link, phone } = req.body;
-
-        console.log("updateClientAddress", req.body);
 
         const client = await Client.findById(clientId);
 
@@ -1770,27 +1298,9 @@ export const addOrderClientMobile = async (req, res) => {
                 text: `Заказ без координат созданный через приложение: ${address.actual}`,
             };
     
-            transporter.sendMail(mailOptions, function (error, info) {
-                // Убираем из процесса отправки
-                sendingInProgress.delete(normalizedMail);
-                
-                if (error) {
-                    console.log("Ошибка отправки email:", error);
-                    // Удаляем сохраненный код при ошибке
-                    delete codes[normalizedMail];
-                    delete lastSentTime[normalizedMail];
-                    
-                    res.status(500).json({
-                        success: false,
-                        message: "Ошибка при отправке письма"
-                    });
-                } else {
-                    console.log("Email sent successfully:", info.response);
-                    res.status(200).json({
-                        success: true,
-                        message: "Письмо успешно отправлено"
-                    });
-                }
+            transporter.sendMail(mailOptions, (error) => {
+                // Ответ клиенту уже отправлен — здесь только лог
+                if (error) console.error("[addOrderClientMobile] письмо не отправлено:", error.message);
             });
         }
 
@@ -1802,27 +1312,9 @@ export const addOrderClientMobile = async (req, res) => {
                 text: `Новый заказ с приложения`,
             };
     
-            transporter.sendMail(mailOptions, function (error, info) {
-                // Убираем из процесса отправки
-                sendingInProgress.delete(normalizedMail);
-                
-                if (error) {
-                    console.log("Ошибка отправки email:", error);
-                    // Удаляем сохраненный код при ошибке
-                    delete codes[normalizedMail];
-                    delete lastSentTime[normalizedMail];
-                    
-                    res.status(500).json({
-                        success: false,
-                        message: "Ошибка при отправке письма"
-                    });
-                } else {
-                    console.log("Email sent successfully:", info.response);
-                    res.status(200).json({
-                        success: true,
-                        message: "Письмо успешно отправлено"
-                    });
-                }
+            transporter.sendMail(mailOptions, (error) => {
+                // Ответ клиенту уже отправлен — здесь только лог
+                if (error) console.error("[addOrderClientMobile] письмо не отправлено:", error.message);
             });
         }
     } catch (error) {
@@ -2098,7 +1590,10 @@ export const replyToSupportMessage = async (req, res) => {
 export const getOrderDataMobile = async (req, res) => {
     try {
         const { orderId } = req.body;
-        const order = await Order.findById(orderId).populate("client").populate("courierAggregator").populate("franchisee");
+        const order = await Order.findById(orderId)
+            .populate("client", "fullName userName phone mail")
+            .populate("courierAggregator", "userName fullName _id point phone carNumber carData")
+            .populate("franchisee", "fullName userName phone");
         res.json({ order });
     } catch (error) {
         console.log(error);
@@ -2110,25 +1605,13 @@ export const getOrderDataMobile = async (req, res) => {
 
 export const cancelOrderMobile = async (req, res) => {
     try {
-        const { orderId, reason } = req.body;
-        const order = await Order.findByIdAndUpdate(orderId, { status: "cancelled", reason, cancelledBy: "client" });
-        // Возврат средств основан на order.paymentMethod — том же поле, которым
-        // руководствовалось фактическое списание при создании заказа (см. createClientOrderCore),
-        // а не на order.opForm, который мог отличаться от реально списанного способа оплаты.
-        if (order.paymentMethod === "coupon") {
-            const client = await Client.findById(order.client);
-            if (order.products.b12 > 0) {
-                client.paidBootlesFor12 = client.paidBootlesFor12 + Number(order.products.b12);
-            }
-            if (order.products.b19 > 0) {
-                client.paidBootlesFor19 = client.paidBootlesFor19 + Number(order.products.b19);
-            }
-            await client.save();
+        const { orderId, reason, clientId } = req.body;
+        const { result, order } = await cancelClientOrder({ orderId, clientId, reason });
+        if (result === "not_found") {
+            return res.status(404).json({ success: false, message: "Заказ не найден" });
         }
-        if (order.paymentMethod === "balance") {
-            const client = await Client.findById(order.client);
-            client.balance = client.balance + order.sum;
-            await client.save();
+        if (result === "finished") {
+            return res.status(409).json({ success: false, message: "Заказ уже доставлен, отменить его нельзя" });
         }
         res.json({ order });
     } catch (error) {
@@ -2141,8 +1624,16 @@ export const cancelOrderMobile = async (req, res) => {
 
 export const updateOrderDataMobile = async (req, res) => {
     try {
-        const { orderId, field, value } = req.body;
-        const order = await Order.findByIdAndUpdate(orderId, { [field]: value }, { new: true });
+        const { orderId, clientId, field, value } = req.body;
+        // Старые версии приложения шлют сюда только отметки отзыва
+        if (field !== "clientNotes" || !Array.isArray(value) || value.some((note) => typeof note !== "string")) {
+            return res.status(400).json({ success: false, message: "Это поле нельзя изменить" });
+        }
+        const order = await Order.findOneAndUpdate(
+            { _id: orderId, client: clientId },
+            { $set: { clientNotes: value } },
+            { new: true }
+        );
         res.json({
             success: true,
             message: "Данные успешно изменены",

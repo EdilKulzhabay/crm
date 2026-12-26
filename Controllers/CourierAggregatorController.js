@@ -401,7 +401,7 @@ export const getCourierAggregatorDataForAdmin = async(req, res) => {
 
         return res.json({
             success: true,
-            userData: courier._doc,
+            userData: courier.toJSON(),
         })
     } catch (error) {
         console.log(error);
@@ -415,7 +415,6 @@ export const getCourierAggregatorDataForAdmin = async(req, res) => {
 export const courierAggregatorLogin = async(req, res) => {
     try {
         const {email, phone, password} = req.body
-        console.log("aggregatorLogin req.body = ", req.body);
 
 
         const courier = phone
@@ -429,7 +428,6 @@ export const courierAggregatorLogin = async(req, res) => {
             })
         }
 
-        console.log("courier = ", courier);
         
 
         const isValidPass = await bcrypt.compare(password, courier._doc.password);
@@ -486,7 +484,6 @@ export const courierAggregatorRegister = async (req, res) => {
             privacyAccepted 
         } = req.body;
 
-        console.log("courierAggregatorRegister req.body = ", req.body);
         
         // Проверяем, приняты ли условия
         if (!termsAccepted || !privacyAccepted) {
@@ -740,7 +737,7 @@ export const updateCourierAggregatorDataFull = async (req, res) => {
 
         res.json({
             success: true,
-            userData: {...courier._doc},
+            userData: courier.toJSON(),
             message: "Успешно изменен"
         })
         
