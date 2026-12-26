@@ -390,6 +390,11 @@ const CourierAggregatorSchema = new mongoose.Schema(
             type: Number,
             default: 0,
         },
+        /** Когда курьер завершил последний заказ — для паузы, см. utils/orderCompletionCooldown.js */
+        lastOrderCompletedAt: {
+            type: Date,
+            default: null,
+        },
         completeFirstOrder: {
             type: Boolean,
             default: false,

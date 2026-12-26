@@ -15,6 +15,7 @@ import nodemailer from "nodemailer";
 import { getDateAlmaty } from "../utils/dateUtils.js";
 import { haversineDistanceMeters } from "../utils/geoDistance.js";
 import { checkCourierAtOrder, isCourierLocationRequired } from "../utils/courierAtOrder.js";
+import { checkCompletionCooldown } from "../utils/orderCompletionCooldown.js";
 import { getLatestCourierAppVersionValue } from "../utils/mobileAppVersion.js";
 import { sendEmailAboutAggregator } from "./SendEmailOrder.js";
 import Client from "../Models/Client.js";
@@ -761,7 +762,7 @@ export const completeOrderCourierAggregator = async (req, res) => {
             b19: b19 || 0
         }
 
-        // До «захвата» заказа: курьер должен быть у адреса. Уже доставленный заказ не проверяем —
+        // До «захвата» заказа: курьер у адреса и с прошлого завершения прошло 5 минут. Уже доставленный заказ не проверяем —
         // это повтор запроса при плохом интернете, курьер мог успеть уехать.
         const target = await Order.findById(orderId).select("status address.point").lean();
         if (target && target.status !== "delivered") {
@@ -774,6 +775,13 @@ export const completeOrderCourierAggregator = async (req, res) => {
                 console.warn(`[completeOrderCourierAggregator] orderId=${orderId} courierId=${courierId}: отказ ${refusal.code}, до адреса ${refusal.distance ?? "?"} м`);
                 // Статус 200: при 4xx старые версии приложения вместо message покажут «проверьте интернет»
                 return res.json({ success: false, ...refusal });
+            }
+
+            const lastCompletion = await CourierAggregator.findById(courierId).select("lastOrderCompletedAt").lean();
+            const cooldown = checkCompletionCooldown(lastCompletion?.lastOrderCompletedAt);
+            if (cooldown) {
+                console.warn(`[completeOrderCourierAggregator] orderId=${orderId} courierId=${courierId}: отказ ${cooldown.code}, осталось ${cooldown.retryAfterSeconds} сек`);
+                return res.json({ success: false, ...cooldown });
             }
         }
 
@@ -1014,7 +1022,8 @@ export const completeOrderCourierAggregator = async (req, res) => {
                     lat: order.address.point.lat,
                     lon: order.address.point.lon
                 },
-                completeFirstOrder: true
+                completeFirstOrder: true,
+                lastOrderCompletedAt: new Date()
             },
             $inc: {
                 income: incomeDelta,
